@@ -1,0 +1,167 @@
+import { useEffect, useRef } from 'react'
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { Doc, MeshData, PlaneName } from './types.ts'
+import { FRAMES, to3 } from './frames.ts'
+
+export type PickedFace = { plane: PlaneName; offset: number; dir: 1 | -1; faceId: number }
+type Props = {
+  mesh: MeshData | null; ghost?: MeshData | null; sketches?: Doc; picked?: PickedFace | null
+  onPick?: (f: PickedFace | null, reason?: 'curved' | 'slanted') => void; mini?: boolean; fitKey?: string
+}
+const geo = (m: MeshData) => {
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3))
+  g.setIndex(new THREE.BufferAttribute(m.indices, 1))
+  return g
+}
+const lines = (p: ArrayLike<number>, color: number, opacity = 1) => {
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(Array.from(p), 3))
+  return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }))
+}
+const wipe = (g: THREE.Object3D) => {
+  g.traverse((o: any) => { o.geometry?.dispose(); o.material?.dispose?.() })
+  g.clear()
+}
+
+export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey }: Props) {
+  const host = useRef<HTMLDivElement>(null)
+  const S = useRef<any>(null)
+  const latest = useRef({ mesh, onPick })
+  latest.current = { mesh, onPick }
+
+  useEffect(() => {
+    const el = host.current!
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+    el.append(renderer.domElement)
+    const scene = new THREE.Scene()
+    const cam = new THREE.PerspectiveCamera(32, 1, 1, 8000)
+    cam.up.set(0, 0, 1)
+    cam.position.set(120, -190, 140)
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa6b2, 2.1))
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6)
+    sun.position.set(80, -140, 220)
+    scene.add(sun)
+    if (!mini) {
+      const grid = new THREE.GridHelper(200, 20, 0xaab4be, 0xd5dbe1)
+      grid.rotation.x = Math.PI / 2
+      grid.position.z = -0.05
+      scene.add(grid, lines([0, 0, 0, 100, 0, 0], 0xc8402f), lines([0, 0, 0, 0, 100, 0], 0x3d8b40), lines([0, 0, 0, 0, 0, 100], 0x2563b8))
+    }
+    const body = new THREE.Group(), over = new THREE.Group(), sk = new THREE.Group(), hl = new THREE.Group()
+    scene.add(body, over, sk, hl)
+    const ctl = new OrbitControls(cam, renderer.domElement)
+    ctl.enableDamping = false
+    if (mini) { ctl.enableZoom = false; ctl.enablePan = false }
+    const draw = () => renderer.render(scene, cam)
+    ctl.addEventListener('change', draw)
+    const ro = new ResizeObserver(() => {
+      const { clientWidth: w, clientHeight: h } = el
+      if (!w || !h) return
+      renderer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); draw()
+    })
+    ro.observe(el)
+    const view = (d: [number, number, number], obj: THREE.Object3D = body) => {
+      const box = new THREE.Box3().setFromObject(obj)
+      if (box.isEmpty()) box.set(new THREE.Vector3(-40, -40, 0), new THREE.Vector3(40, 40, 30))
+      const s = box.getBoundingSphere(new THREE.Sphere())
+      const dist = (s.radius / Math.sin((cam.fov / 2) * Math.PI / 180)) * (mini ? 1.05 : 1.45) / Math.min(1, cam.aspect || 1)
+      ctl.target.copy(s.center)
+      cam.position.copy(s.center).add(new THREE.Vector3(...d).normalize().multiplyScalar(dist))
+      ctl.update(); draw()
+    }
+    let down = [0, 0]
+    const onDown = (e: PointerEvent) => { down = [e.clientX, e.clientY] }
+    const onUp = (e: PointerEvent) => {
+      const { mesh: m, onPick: cb } = latest.current
+      if (!cb || e.button !== 0 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return
+      const r = renderer.domElement.getBoundingClientRect()
+      const ray = new THREE.Raycaster()
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), cam)
+      const solid = body.children.find((o) => (o as THREE.Mesh).isMesh)
+      const hit = solid && ray.intersectObject(solid, false)[0]
+      if (!hit || !m) return cb(null)
+      const g = m.faceGroups.find((q) => hit.faceIndex! * 3 >= q.start && hit.faceIndex! * 3 < q.start + q.count)!
+      const n = hit.face!.normal
+      for (let i = g.start; i < g.start + g.count; i++) {
+        const k = m.indices[i] * 3
+        if (n.x * m.normals[k] + n.y * m.normals[k + 1] + n.z * m.normals[k + 2] < 0.9999) return cb(null, 'curved')
+      }
+      for (const p of Object.keys(FRAMES) as PlaneName[]) {
+        const N = new THREE.Vector3(...FRAMES[p].n), dot = N.dot(n)
+        if (Math.abs(dot) > 0.9999)
+          return cb({ plane: p, offset: Math.round(N.dot(hit.point) * 1000) / 1000, dir: dot > 0 ? 1 : -1, faceId: g.faceId })
+      }
+      cb(null, 'slanted')
+    }
+    renderer.domElement.addEventListener('pointerdown', onDown)
+    renderer.domElement.addEventListener('pointerup', onUp)
+    S.current = { body, over, sk, hl, draw, view }
+    return () => { ro.disconnect(); ctl.dispose(); wipe(scene); renderer.dispose(); renderer.domElement.remove(); S.current = null }
+  }, [mini])
+
+  useEffect(() => {
+    const { body, draw, view } = S.current
+    const first = !body.children.length
+    wipe(body)
+    if (mesh) {
+      body.add(new THREE.Mesh(geo(mesh), new THREE.MeshStandardMaterial({
+        color: mini ? 0xd9b25f : 0x8fb0cf, roughness: 0.62, metalness: 0.08, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+      })), lines(mesh.edges, 0x1c2a38))
+      if (first) view([0.62, -1, 0.72])
+    }
+    draw()
+  }, [mesh, mini])
+
+  useEffect(() => { S.current.view([0.62, -1, 0.72]) }, [fitKey])
+
+  useEffect(() => {
+    const { over, draw } = S.current
+    wipe(over)
+    if (ghost) over.add(new THREE.Mesh(geo(ghost), new THREE.MeshBasicMaterial({ color: 0xd99a1c, transparent: true, opacity: 0.16, depthWrite: false })), lines(ghost.edges, 0xb87708, 0.85))
+    // 학습자가 어디서 그리기 시작했든 정답을 같은 모서리에 맞춰 겹칩니다
+    const min = (m: MeshData) => [0, 1, 2].map((k) => { let v = Infinity; for (let i = k; i < m.positions.length; i += 3) v = Math.min(v, m.positions[i]); return v })
+    if (ghost && mesh) { const a = min(mesh), b = min(ghost); over.position.set(a[0] - b[0], a[1] - b[1], a[2] - b[2]) } else over.position.set(0, 0, 0)
+    draw()
+  }, [ghost, mesh])
+
+  useEffect(() => {
+    const { sk, draw } = S.current
+    wipe(sk)
+    for (const f of sketches ?? []) {
+      if (f.type !== 'sketch') continue
+      const p: number[] = []
+      for (const e of f.entities) {
+        const o: [number, number][] = e.kind === 'rect' ? [[e.x, e.y], [e.x + e.w, e.y], [e.x + e.w, e.y + e.h], [e.x, e.y + e.h], [e.x, e.y]]
+          : e.kind === 'circle' ? Array.from({ length: 65 }, (_, i) => [e.cx + e.d / 2 * Math.cos(i / 32 * Math.PI), e.cy + e.d / 2 * Math.sin(i / 32 * Math.PI)])
+          : e.closed ? [...e.pts, e.pts[0]] : e.pts
+        for (let i = 1; i < o.length; i++) p.push(...to3(f.plane, f.offset + 0.05 * f.dir, ...o[i - 1]), ...to3(f.plane, f.offset + 0.05 * f.dir, ...o[i]))
+      }
+      if (p.length) sk.add(lines(p, 0x1f5fa8))
+    }
+    draw()
+  }, [sketches])
+
+  useEffect(() => {
+    const { hl, draw } = S.current
+    wipe(hl)
+    const g = picked && mesh?.faceGroups.find((q) => q.faceId === picked.faceId)
+    if (g && mesh) {
+      const b = geo({ ...mesh, indices: mesh.indices.slice(g.start, g.start + g.count) })
+      hl.add(new THREE.Mesh(b, new THREE.MeshBasicMaterial({ color: 0x1f6fd0, transparent: true, opacity: 0.55, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })))
+    }
+    draw()
+  }, [picked, mesh])
+
+  return (
+    <div className="viewer" ref={host}>
+      {!mini && <div className="views">
+        {([['입체', [0.62, -1, 0.72]], ['위', [0, -0.001, 1]], ['정면', [0, -1, 0]], ['우측', [1, 0, 0]]] as const).map(([t, d]) =>
+          <button key={t} onClick={() => S.current.view(d)}>{t}</button>)}
+      </div>}
+    </div>
+  )
+}

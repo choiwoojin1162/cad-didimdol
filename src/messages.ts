@@ -1,0 +1,32 @@
+import type { ErrorCode, GradeResult } from './types.ts'
+export const ERRORS: Record<ErrorCode, string> = {
+  SKETCH_EMPTY: '스케치가 비어 있습니다. 스케치를 열어 도형을 그려 주세요.',
+  SKETCH_OPEN: '선이 닫혀 있지 않습니다. [선] 도구로 끊긴 끝점을 클릭해 이어 그리고, 시작점에서 끝내세요.',
+  SKETCH_INVALID: '선이 서로 엇갈렸거나 넓이가 없습니다. 꼭짓점 좌표를 확인하세요.',
+  SKETCH_MISSING: '이 작업이 쓰던 스케치가 지워졌습니다.',
+  REVOLVE_AXIS_CROSS: '단면이 회전축을 넘어갔습니다. 축의 한쪽에만 그려야 합니다.',
+  CUT_NO_BODY: '파낼 몸체가 아직 없습니다. 먼저 돌출이나 회전으로 덩어리를 만드세요.',
+  CUT_NO_EFFECT: '몸체에 닿지 않아 아무것도 파이지 않았습니다. 스케치 위치나 방향을 확인하세요.',
+  CUT_ALL: '몸체가 통째로 사라집니다. 스케치 크기를 줄이세요.',
+  BAD_VALUE: '치수는 0보다 커야 합니다. 회전 각도는 360도까지입니다.',
+  BODY_SPLIT: '몸체가 두 덩어리로 떨어져 있습니다. 한 부품이 되려면 서로 닿아야 합니다.',
+  KERNEL_FAIL: '이 형상은 계산하지 못했습니다. 실행 취소 후 치수를 바꿔 보세요.',
+}
+const f = (n: number) => (Math.round(n * 10) / 10).toLocaleString('ko-KR')
+export function gradeLines(g: GradeResult): string[] {
+  if (g.pass) return []
+  const c = Object.fromEntries(g.checks.map((x) => [x.key, x]))
+  if (!c.solids.ok) return ['부품이 한 덩어리가 아닙니다. 떨어진 부분이 있는지 보세요.']
+  if (!c.size.ok) {
+    const a = c.size.got as number[], b = c.size.want as number[]
+    const names = ['가장 긴 쪽', '중간 쪽', '가장 짧은 쪽']
+    return a.flatMap((v, i) => (Math.abs(v - b[i]) > b[i] * 0.005 ? [`전체 크기: ${names[i]}이 ${f(v)}인데 ${f(b[i])}이어야 합니다.`] : []))
+  }
+  if (!c.volume.ok) {
+    const r = ((c.volume.got as number) / (c.volume.want as number) - 1) * 100
+    return [r > 0 ? `전체 크기는 맞지만 재료가 ${f(r)}% 많습니다. 덜 파냈거나 두꺼운 곳을 찾아보세요.`
+      : `전체 크기는 맞지만 재료가 ${f(-r)}% 적습니다. 빠진 덩어리나 너무 큰 구멍을 찾아보세요.`]
+  }
+  if (!c.area.ok) return ['부피는 비슷하지만 겉모양이 다릅니다. 구멍의 개수와 지름을 확인하세요.']
+  return ['크기와 부피는 맞지만 위치가 어긋난 곳이 있습니다. 구멍이나 돌출 위치의 좌표를 확인하세요.']
+}
