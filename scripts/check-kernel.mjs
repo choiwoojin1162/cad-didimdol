@@ -63,6 +63,14 @@ ok('고른 모서리만 모깎기', near(K.metrics(mk([S([R]), E, F()]).shape).v
 code('너무 큰 모깎기', [S([R]), E, F({ size: 30 })], 'EDGE_TOO_BIG')
 code('사라진 모서리', [S([R]), E, F({ edges: [[99, 0, 0]] })], 'EDGE_LOST')
 code('패턴 개수', [S([R]), E, { id: 'p', type: 'pattern', targetId: 'e', kind: 'circ', n: 2.5, angle: 360, cu: 0, cv: 0 }], 'BAD_COUNT')
+const H = (o) => ({ id: 'h', type: 'hole', plane: 'XY', offset: 5, dir: 1, u: 5, v: 5, d: 4, through: true, depth: 2, bore: false, bd: 6, bdepth: 1, ...o })
+ok('구멍 관통', near(K.metrics(mk([S([R]), E, H()]).shape).volume, 500 - pi * 4 * 5))
+ok('막힌 구멍 + 자리파기', near(K.metrics(mk([S([R]), E, H({ through: false, depth: 3, bore: true })]).shape).volume, 500 - pi * 4 * 3 - pi * (9 - 4)))
+ok('구멍 패턴', near(K.metrics(mk([S([{ ...R, w: 40 }]), E, H(), { id: 'p', type: 'pattern', targetId: 'h', kind: 'rect', nx: 3, dx: 10, ny: 1, dy: 0 }]).shape).volume, 2000 - 3 * pi * 4 * 5))
+code('좁은 자리파기', [S([R]), E, H({ bore: true, bd: 3 })], 'BORE_SMALL'); code('빗나간 구멍', [S([R]), E, H({ u: 90 })], 'CUT_NO_EFFECT')
+const sh = (t, offset = 5) => ({ id: 'q', type: 'shell', t, open: [{ plane: 'XY', offset, dir: 1 }] })
+ok('쉘은 안쪽으로 두께만 남김', near(K.metrics(mk([S([R]), E, sh(1)]).shape).volume, 500 - 8 * 8 * 4) && near(K.metrics(mk([S([R]), E, sh(1)]).shape).size[0], 10))
+code('두꺼운 쉘', [S([R]), E, sh(9)], 'SHELL_FAIL'); code('없는 면 쉘', [S([R]), E, sh(1, 77)], 'FACE_LOST')
 // 치수 확정
 const D = await import('../src/dims.ts')
 let q = { id: 'q', kind: 'rect', x: 0, y: 0, w: 30, h: 20 }
@@ -76,4 +84,29 @@ ok('ㄴ자는 원점과 치수 4개로 완전히 정해짐', D.freeCount(L) === 
 ok('남는 치수는 참조가 되고 중복 입력은 거절', D.dimState(L, 'L2') === 'ref' && D.setDim(L, 'L2', 5) === null)
 ok('확정 치수를 바꾸면 따라 움직임', JSON.stringify(D.setDim(L, 'L0', 80).pts) === '[[0,0],[80,0],[80,10],[10,10],[10,40],[0,40]]')
 const rv = D.reverseLine({ id: 'l', kind: 'line', closed: false, pts: [[0, 0], [9, 0], [9, 4]], fix: { L0: true, X0: true } }); ok('선 뒤집기', rv.fix.L1 && rv.fix.X2 && D.dimValue(rv, 'L1') === 9)
+// 조립: 구속 풀이, 간섭, STEP
+const A = await import('../src/assembly.ts')
+const setup = (docs) => {
+  const parts = docs.map((doc, i) => ({ id: 'p' + i, name: 'p' + i, type: '', doc, fixed: !i, start: { p: [i * 90, i * 7, 0], q: [0, 0, 0, 1] } })), S = {}
+  for (const p of parts) { const m = K.meshOf(mk(p.doc).shape); S[p.id] = { rims: A.rims(m), flats: A.flats(m) } }
+  return { parts, S }
+}
+const rimAt = (S, id, z, sign, xy) => S[id].rims.findIndex((r) => Math.abs(r.center[2] - z) < 0.01 && Math.sign(r.normal[2]) === sign && (!xy || Math.hypot(r.center[0] - xy[0], r.center[1] - xy[1]) < 0.01))
+const flatOf = (S, id, n) => S[id].flats.findIndex((f) => f.normal.every((v, k) => Math.abs(v - n[k]) < 1e-3))
+const blockDoc = TASKS.find((t) => t.id === 'block').answer, placedAt = (parts, pose) => parts.map((p) => ({ name: p.name, doc: p.doc, ...pose[p.id] }))
+{ const { parts, S } = setup([blockDoc, blockDoc]), mate = (id, a, b2) => ({ id, kind: 'mate', move: { part: 'p1', rim: -1, face: flatOf(S, 'p1', a) }, to: { part: 'p0', rim: -1, face: flatOf(S, 'p0', b2) } })
+  const t0 = performance.now(), list = [mate('a', [0, 0, -1], [0, 0, 1]), mate('b', [1, 0, 0], [-1, 0, 0]), mate('c', [0, 1, 0], [0, -1, 0])], r = A.solve(parts, S, list)
+  const h = mk(blockDoc).shape.boundingBox.bounds[1][2], c = K.clashes(placedAt(parts, r.pose))
+  ok('메이트 3개로 위치 확정', !r.bad.length && Math.abs(r.pose.p1.p[2] - h) < 0.01, `${(performance.now() - t0).toFixed(0)}ms ${JSON.stringify(r.pose.p1.p.map((v) => +v.toFixed(2)))}`)
+  ok('맞닿기만 하면 간섭 없음', !c.length)
+  const over = K.clashes([{ name: 'a', doc: blockDoc, p: [0, 0, 0], q: [0, 0, 0, 1] }, { name: 'b', doc: blockDoc, p: [0, 0, h - 1], q: [0, 0, 0, 1] }])
+  ok('1mm 파고들면 간섭 부피가 맞음', over.length === 1 && near(over[0].volume, 2400), String(over[0]?.volume))
+  const fl = A.solve(parts, S, [list[0], { ...mate('e', [1, 0, 0], [1, 0, 0]), kind: 'flush' }, { ...mate('f', [0, 1, 0], [0, 1, 0]), kind: 'flush' }]); ok('메이트 + 플러시로 똑바로 쌓기', !fl.bad.length && Math.hypot(fl.pose.p1.p[0], fl.pose.p1.p[1], fl.pose.p1.p[2] - h) < 0.01)
+  const bad2 = A.solve(parts, S, [...list, mate('d', [-1, 0, 0], [0, 0, -1])]); ok('모순된 메이트는 거절', bad2.bad.length > 0)
+  const st = await K.asmStep(placedAt(parts, r.pose)).text(); ok('조립품 STEP에 부품 두 개', (st.match(/MANIFOLD_SOLID_BREP/g) ?? []).length >= 1 && st.includes("'p0'") && st.includes("'p1'")) }
+{ const { parts, S } = setup([A.STANDARD[2].doc, A.STANDARD[0].doc]), ins = { id: 'a', kind: 'insert', move: { part: 'p1', rim: 0 }, to: { part: 'p0', rim: S.p0.rims.findIndex((r) => r.normal[2] > 0.9) } }
+  const under = S.p1.rims.map((r, i) => ({ r, i })).filter((o) => o.r.normal[2] < -0.9).sort((a, b) => b.r.center[2] - a.r.center[2])[0]; ins.move.rim = under.i
+  const r = A.solve(parts, S, [ins]); ok('볼트 삽입', !r.bad.length && !K.clashes(placedAt(parts, r.pose)).length)
+  const side = { id: 's', kind: 'mate', move: { part: 'p1', rim: -1, face: S.p1.flats.findIndex((f) => f.normal[2] < -0.9 && Math.abs(f.point[2] - under.r.center[2]) < 0.01) }, to: { part: 'p0', rim: -1, face: flatOf(S, 'p0', [0, 0, 1]) } }
+  const m = A.solve(parts, S, [side, ins]); ok('메이트 뒤 삽입', side.move.face >= 0 && !m.bad.length && Math.hypot(...m.pose.p1.p.map((v, k) => v - r.pose.p1.p[k])) < 0.05) }
 console.log(bad ? `\n실패 ${bad}건` : '\n모두 통과'); process.exit(bad ? 1 : 0)

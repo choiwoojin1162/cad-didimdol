@@ -4,7 +4,7 @@ import {
 } from 'replicad'
 import type { Drawing, Shape3D } from 'replicad'
 import type {
-  BuildResult, Doc, EdgeFeature, Entity, ErrorCode, ExtrudeFeature, FeatureError, GradeResult, MeshData, Metrics, MirrorFeature, PatternFeature, RevolveFeature, SketchFeature, Views,
+  BuildResult, Doc, EdgeFeature, Entity, ErrorCode, ExtrudeFeature, HoleFeature, ShellFeature, FeatureError, GradeResult, MeshData, Metrics, MirrorFeature, PatternFeature, RevolveFeature, SketchFeature, Views,
 } from './types.ts'
 import { FRAMES } from './frames.ts'
 import { outline, polyArea } from './geom.ts'
@@ -102,6 +102,33 @@ function makeTool(f: ExtrudeFeature | RevolveFeature, sk: SketchFeature): Shape3
     .revolve(f.axis === 'V' ? fr.y : fr.x, { origin: fr.n.map((n) => n * sk.offset) as P3, angle: f.angle }) as Shape3D
 }
 
+function holeTool(f: HoleFeature): Shape3D {
+  if (!pos(f.d) || (!f.through && !pos(f.depth))) throw new CadError('BAD_VALUE')
+  if (f.bore && !(pos(f.bd) && pos(f.bdepth))) throw new CadError('BAD_VALUE')
+  if (f.bore && f.bd <= f.d) throw new CadError('BORE_SMALL')
+  const cyl = (d: number, depth: number) => drawCircle(d / 2).translate(f.u, f.v).sketchOnPlane(f.plane, f.offset).extrude(-f.dir * depth) as Shape3D
+  const main = cyl(f.d, f.through ? FAR : f.depth)
+  return f.bore ? (main.fuse(cyl(f.bd, f.bdepth)) as Shape3D) : main
+}
+function shell(body: Shape3D, f: ShellFeature): Shape3D {
+  if (!pos(f.t)) throw new CadError('BAD_VALUE')
+  // 고른 면과 같은 평면에 있는 면을 엽니다
+  const hit = body.faces.filter((q) => {
+    if (q.geomType !== 'PLANE') return false
+    const n = q.normalAt().toTuple(), c = q.center.toTuple()
+    return f.open.some((o) => { const N = FRAMES[o.plane].n, dot = (a: number[]) => a[0] * N[0] + a[1] * N[1] + a[2] * N[2]; return dot(n) * o.dir > 0.999 && Math.abs(dot(c) - o.offset) < 0.01 })
+  })
+  if (!hit.length) throw new CadError('FACE_LOST')
+  const ids = new Set(hit.map((q) => q.hashCode))
+  try {
+    const before = measureVolume(body)
+    const out = body.shell(f.t, (q) => q.when(({ element }) => ids.has(element.hashCode))) as Shape3D
+    const v = measureVolume(out)
+    if (!(v > 0) || v >= before - 1e-6) throw 0
+    return out
+  } catch { throw new CadError('SHELL_FAIL') }
+}
+
 function copies(f: PatternFeature | MirrorFeature, t: Tools): Shape3D[] {
   const fr = FRAMES[t.sk.plane]
   const at = (u: number, v: number) => fr.x.map((x, i) => x * u + fr.y[i] * v) as P3
@@ -172,6 +199,11 @@ export function buildShape(doc: Doc): { shape: Shape3D | null; errors: FeatureEr
         body = dressEdges(body, f)
         continue
       }
+      if (f.type === 'shell') {
+        if (!body) throw new CadError('NO_BODY')
+        body = shell(body, f)
+        continue
+      }
       let t: Tools
       if (f.type === 'pattern' || f.type === 'mirror') {
         const src = made.get(f.targetId)
@@ -180,6 +212,10 @@ export function buildShape(doc: Doc): { shape: Shape3D | null; errors: FeatureEr
         // 패턴을 다시 복사할 때는 원본까지 함께 복사합니다
         made.set(f.id, { ...src, shapes: [...src.shapes, ...t.shapes] })
         if (!t.shapes.length) continue
+      } else if (f.type === 'hole') {
+        if (!body) throw new CadError('NO_BODY')
+        t = { shapes: [holeTool(f)], op: 'cut', sk: { id: f.id, type: 'sketch', name: '', plane: f.plane, offset: f.offset, dir: f.dir, entities: [] } }
+        made.set(f.id, t)
       } else {
         const sk = doc.find((s): s is SketchFeature => s.type === 'sketch' && s.id === f.sketchId)
         if (!sk) throw new CadError('SKETCH_MISSING')
@@ -254,6 +290,31 @@ export function toStep(doc: Doc): Blob | null {
   return shape && exportSTEP([{ shape, name: 'didimdol' }], { unit: 'MM', modelUnit: 'MM' })
 }
 export async function fromStep(b: Blob) { return (await importSTEP(b)) as Shape3D }
+
+// ---------- 조립품 ----------
+export type Placed = { name: string; doc: Doc; p: P3; q: [number, number, number, number] }
+function place(a: Placed): Shape3D | null {
+  const s = buildShape(a.doc).shape
+  if (!s) return null
+  const [x, y, z, w] = a.q, half = Math.hypot(x, y, z)
+  const r = half > 1e-9 ? (s.clone().rotate((2 * Math.atan2(half, w) * 180) / Math.PI, [0, 0, 0], [x / half, y / half, z / half]) as Shape3D) : s
+  return r.clone().translate(a.p) as Shape3D
+}
+/** 서로 파고든 부품 쌍과 겹친 부피 */
+export function clashes(list: Placed[]): { a: string; b: string; volume: number }[] {
+  const s = list.map(place), out: { a: string; b: string; volume: number }[] = []
+  for (let i = 0; i < s.length; i++) for (let j = i + 1; j < s.length; j++) {
+    if (!s[i] || !s[j]) continue
+    const [a, b] = [s[i]!.boundingBox.bounds, s[j]!.boundingBox.bounds]
+    if ([0, 1, 2].some((k) => a[1][k] <= b[0][k] + 1e-3 || b[1][k] <= a[0][k] + 1e-3)) continue
+    const v = measureVolume(s[i]!.intersect(s[j]!) as Shape3D)
+    if (v > 0.5) out.push({ a: list[i].name, b: list[j].name, volume: v })
+  }
+  return out
+}
+export function asmStep(list: Placed[]): Blob {
+  return exportSTEP(list.flatMap((a) => { const shape = place(a); return shape ? [{ shape, name: a.name }] : [] }), { unit: 'MM', modelUnit: 'MM' })
+}
 
 // ---------- 채점 ----------
 // 부피만 보면 "구멍 위치가 틀린" 답이 통과합니다. 그래서 정답과 겹쳐 보고 어긋난 부피까지 잽니다.

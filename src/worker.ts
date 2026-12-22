@@ -4,11 +4,15 @@ import { setOC } from 'replicad'
 import * as K from './kernel.ts'
 import type { Doc } from './types.ts'
 
-const ready = (async () => { setOC(await (opencascade as any)({ locateFile: () => wasmUrl })) })()
+const ready = (async () => { setOC(await (opencascade as any)({ locateFile: () => wasmUrl })); postMessage({ warm: true }) })()
 
 const api = {
   ready: async () => true,
   build: async (doc: Doc) => K.build(doc),
+  clashes: async (l: K.Placed[]) => K.clashes(l),
+  asmStep: async (l: K.Placed[]) => K.asmStep(l),
+  /** 시험용: 엔진이 멈춘 상황을 흉내 냅니다 */
+  hang: async () => { for (;;); },
   views: async (doc: Doc) => K.views(doc),
   step: async (doc: Doc) => K.toStep(doc),
   grade: async (doc: Doc, answer: Doc) => {

@@ -75,3 +75,5 @@ footer{grid-area:foot;display:flex;gap:18px;align-items:center;padding:5px 14px;
 .sketcher~.busy{z-index:3}footer{padding:3px 14px;font-size:12.5px}
 @media(max-width:1200px){.app{grid-template-columns:230px minmax(0,1fr) 230px}.menu button{padding:4px 5px}}
 .browser.full{max-height:none;flex:1;border:0}.items{min-height:72px}.tool:focus:not(:focus-visible) .tt{display:none}
+.note.up{bottom:auto;top:56px}
+@media (prefers-reduced-motion:no-preference){.result{animation:pop .25s ease-out}@keyframes pop{from{opacity:0;transform:translate(-50%,14px)}}}

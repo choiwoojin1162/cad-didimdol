@@ -6,7 +6,7 @@ import { FRAMES, to3 } from './frames.ts'
 import { outline } from './geom.ts'
 import { syncNav, ViewNav } from './ViewNav.tsx'
 
-export type PickedFace = { plane: PlaneName; offset: number; dir: 1 | -1; faceId: number }
+export type PickedFace = { plane: PlaneName; offset: number; dir: 1 | -1; faceId: number; u: number; v: number }
 export type Grow = { mesh: MeshData; axis: 0 | 1 | 2; at: number; cut: boolean; spin?: boolean }
 type Props = {
   mesh: MeshData | null; ghost?: MeshData | null; sketches?: Doc; picked?: PickedFace | null
@@ -118,14 +118,14 @@ export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey, ed
       for (const p of Object.keys(FRAMES) as PlaneName[]) {
         const N = new THREE.Vector3(...FRAMES[p].n), dot = N.dot(n)
         if (Math.abs(dot) > 0.9999)
-          return cb({ plane: p, offset: Math.round(N.dot(hit.point) * 1000) / 1000, dir: dot > 0 ? 1 : -1, faceId: g.faceId })
+          return cb({ plane: p, offset: Math.round(N.dot(hit.point) * 1000) / 1000, dir: dot > 0 ? 1 : -1, faceId: g.faceId, u: hit.point.dot(new THREE.Vector3(...FRAMES[p].x)), v: hit.point.dot(new THREE.Vector3(...FRAMES[p].y)) })
       }
       cb(null, 'slanted')
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
     S.current = { body, over, sk, hl, el2, gr, draw, view }
-    return () => { ro.disconnect(); ctl.dispose(); wipe(scene); renderer.dispose(); renderer.domElement.remove(); S.current = null }
+    return () => { ro.disconnect(); ctl.dispose(); wipe(scene); renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove(); S.current = null }
   }, [mini])
 
   useEffect(() => {

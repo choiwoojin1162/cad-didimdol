@@ -1,17 +1,33 @@
-// 조립: "삽입" 구속 하나로 부품을 맞춥니다. 원형 모서리끼리 중심축을 맞추고 면을 붙입니다.
+// 조립: "삽입"(원형 모서리끼리 축과 면을 맞춤)과 "메이트"(평평한 면끼리 맞댐)로 부품을 합칩니다.
 import * as THREE from 'three'
 import type { Doc, MeshData } from './types.ts'
 
 export type Rim = { center: [number, number, number]; normal: [number, number, number]; r: number; pts: Float32Array }
 export type Pose = { p: [number, number, number]; q: [number, number, number, number] }
-export type Part = { id: string; name: string; type: string; doc: Doc; start: Pose; fixed?: boolean }
-export type Ref = { part: string; rim: number }
-export type Insert = { id: string; move: Ref; to: Ref }
-export type AsmTask = { id: string; title: string; goal: string; dims: string[]; steps: string[]; hints: string[]; parts: Part[]; answer: Record<string, Pose> }
+export type Part = { id: string; name: string; type: string; doc: Doc; start: Pose; fixed?: boolean; right?: number }
+export type Flat = { normal: [number, number, number]; point: [number, number, number]; start: number; count: number }
+/** rim은 원형 모서리 번호, face는 평평한 면 번호. 둘 중 하나만 씁니다. */
+export type Ref = { part: string; rim: number; face?: number }
+/** 삽입: 구멍과 축, 메이트: 면을 마주 댐, 플러시: 면을 같은 쪽으로 나란히 */
+export type Kind = 'insert' | 'mate' | 'flush'
+export type Insert = { id: string; kind?: Kind; move: Ref; to: Ref }
+export type Shapes = Record<string, { rims: Rim[]; flats: Flat[] }>
+export type AsmTask = { id: string; title: string; goal: string; dims: string[]; steps: string[]; hints: string[]; free?: boolean; parts: Part[]; answer: Record<string, Pose> }
 
 const V = (a: ArrayLike<number>) => new THREE.Vector3(a[0], a[1], a[2])
 const near = (a: THREE.Vector3, b: THREE.Vector3, t = 0.05) => a.distanceTo(b) < t
 
+export function flats(m: MeshData): Flat[] {
+  return m.faceGroups.flatMap((g) => {
+    const n = V(m.normals.slice(m.indices[g.start] * 3)).normalize(), c = new THREE.Vector3()
+    for (let i = g.start; i < g.start + g.count; i++) {
+      const k = m.indices[i] * 3
+      if (n.dot(V(m.normals.slice(k, k + 3))) < 0.9999) return []
+      c.add(V(m.positions.slice(k, k + 3)))
+    }
+    return [{ normal: n.toArray() as Rim['normal'], point: c.divideScalar(g.count).toArray() as Rim['center'], start: g.start, count: g.count }]
+  })
+}
 /** 메시에서 원형 모서리와 그 바깥 방향(닿아 있는 평평한 면의 법선)을 찾습니다. */
 export function rims(m: MeshData): Rim[] {
   const flats = m.faceGroups.flatMap((g) => {
@@ -50,45 +66,73 @@ const world = (p: Pose, rim: Rim) => {
   const q = new THREE.Quaternion(...p.q)
   return { c: V(rim.center).applyQuaternion(q).add(V(p.p)), n: V(rim.normal).applyQuaternion(q) }
 }
-/** 구속을 순서대로 풀어 각 부품의 자세를 구합니다. 두 번째 구속은 첫 번째 축을 중심으로 돌려서 맞춥니다. */
-export function solve(parts: Part[], R: Record<string, Rim[]>, list: Insert[]): { pose: Record<string, Pose>; bad: string[] } {
-  const pose: Record<string, Pose> = Object.fromEntries(parts.map((p) => [p.id, p.start]))
-  let bad: string[] = []
-  for (let pass = 0; pass < 3; pass++) {
-    const first: Record<string, Insert> = {}
-    for (const c of list) {
-      const rm = R[c.move.part][c.move.rim], t = world(pose[c.to.part], R[c.to.part][c.to.rim]), me = pose[c.move.part]
-      const now = world(me, rm), q = new THREE.Quaternion(...me.q)
-      const f = first[c.move.part]
-      let turn: THREE.Quaternion, pivot: THREE.Vector3, shift = new THREE.Vector3()
-      if (!f) {
-        first[c.move.part] = c
-        turn = new THREE.Quaternion().setFromUnitVectors(now.n, t.n.clone().negate())
-        pivot = now.c; shift = t.c.clone().sub(now.c)
-      } else {
-        const ax = world(me, R[f.move.part][f.move.rim])
-        const flat = (v: THREE.Vector3) => v.clone().sub(ax.c).projectOnPlane(ax.n)
-        const a = flat(now.c), b = flat(t.c)
-        if (a.length() < 0.05 || b.length() < 0.05) continue
-        turn = new THREE.Quaternion().setFromAxisAngle(ax.n, Math.atan2(a.clone().cross(b).dot(ax.n), a.dot(b)))
-        pivot = ax.c
-      }
-      const nq = turn.clone().multiply(q)
-      const np = V(me.p).sub(pivot).applyQuaternion(turn).add(pivot).add(shift)
-      pose[c.move.part] = { p: np.toArray() as Pose['p'], q: nq.toArray() as Pose['q'] }
+const spot = (p: Pose, S: Shapes, r: Ref) => {
+  const f = r.face === undefined ? null : S[r.part].flats[r.face]
+  return world(p, f ? { center: f.point, normal: f.normal, r: 0, pts: new Float32Array() } : S[r.part].rims[r.rim])
+}
+/** 구속 하나가 얼마나 어긋났는지. 모두 0이면 맞은 것입니다. */
+function gap(c: Insert, full: boolean, me: Pose, other: Pose, S: Shapes): number[] {
+  const a = spot(me, S, c.move), b = spot(other, S, c.to), d = a.c.clone().sub(b.c)
+  if (c.kind === 'flush') return [...a.n.clone().sub(b.n).multiplyScalar(30).toArray(), d.dot(b.n)]
+  if (c.kind === 'mate') return [...a.n.clone().add(b.n).multiplyScalar(30).toArray(), d.dot(b.n)]
+  if (full) return [...d.toArray(), ...a.n.clone().add(b.n).multiplyScalar(30).toArray()]
+  // 앞의 구속 때문에 면까지 붙일 수 없으면 축만 맞춥니다. 맞닿아 숨은 면 대신 보이는 쪽 구멍을 골라도 되게 합니다.
+  return [...d.projectOnPlane(b.n).toArray(), ...a.n.clone().cross(b.n).multiplyScalar(30).toArray()]
+}
+const turnBy = (p: Pose, at: THREE.Vector3, turn: THREE.Quaternion, shift = new THREE.Vector3()): Pose => ({
+  p: V(p.p).sub(at).applyQuaternion(turn).add(at).add(shift).toArray() as Pose['p'],
+  q: turn.clone().multiply(new THREE.Quaternion(...p.q)).normalize().toArray() as Pose['q'],
+})
+const planar = (c: Insert) => c.kind === 'mate' || c.kind === 'flush'
+const size = (r: number[]) => Math.sqrt(r.reduce((s, v) => s + v * v, 0))
+/** 남은 어긋남이 줄어드는 쪽으로 조금씩 옮기고 돌립니다 (감쇠 최소제곱). */
+function relax(p: Pose, f: (p: Pose) => number[]): Pose {
+  const step = (q: Pose, x: number[]) => { const w = new THREE.Vector3(x[0], x[1], x[2]).divideScalar(30), a = w.length(); return turnBy(q, V(q.p), a > 1e-12 ? new THREE.Quaternion().setFromAxisAngle(w.divideScalar(a), a) : new THREE.Quaternion(), V(x.slice(3))) }
+  let mu = 1e-3, r = f(p)
+  for (let it = 0; it < 60 && size(r) > 1e-7; it++) {
+    const h = 1e-4, J = Array.from({ length: 6 }, (_, k) => { const x = [0, 0, 0, 0, 0, 0]; x[k] = h; return f(step(p, x)).map((v, i) => (v - r[i]) / h) })
+    const A = J.map((a, i) => [...J.map((b, j) => a.reduce((s, v, k) => s + v * b[k], 0) + (i === j ? mu : 0)), -a.reduce((s, v, k) => s + v * r[k], 0)])
+    for (let i = 0; i < 6; i++) { // 가우스 소거
+      const m = A.slice(i).reduce((b, row, k) => (Math.abs(row[i]) > Math.abs(A[b][i]) ? i + k : b), i); [A[i], A[m]] = [A[m], A[i]]
+      for (let j = 0; j < 6; j++) if (j !== i) { const q = A[j][i] / A[i][i]; for (let k = i; k < 7; k++) A[j][k] -= q * A[i][k] }
     }
-    bad = list.filter((c) => {
-      const a = world(pose[c.move.part], R[c.move.part][c.move.rim]), b = world(pose[c.to.part], R[c.to.part][c.to.rim])
-      if (first[c.move.part] === c) return !near(a.c, b.c) || a.n.dot(b.n) > -0.999
-      // 두 번째부터는 축만 맞으면 됩니다. 맞닿아 숨은 면 대신 보이는 쪽 구멍을 골라도 되게 합니다.
-      return a.c.clone().sub(b.c).projectOnPlane(b.n).length() > 0.05 || Math.abs(a.n.dot(b.n)) < 0.999
-    }).map((c) => c.id)
+    const next = step(p, A.map((row, i) => row[6] / row[i])), nr = f(next)
+    if (size(nr) < size(r)) { p = next; r = nr; mu = Math.max(mu / 5, 1e-9) } else { mu *= 8; if (mu > 1e9) break }
   }
+  return p
+}
+/** 구속을 넣은 순서대로 풀어 각 부품의 자세를 구합니다. */
+export function solve(parts: Part[], S: Shapes, all: Insert[]): { pose: Record<string, Pose>; bad: string[] } {
+  const list = all.filter((c) => S[c.move.part] && S[c.to.part])
+  const pose: Record<string, Pose> = Object.fromEntries(parts.map((p) => [p.id, p.start]))
+  const full = new Set<string>()
+  const moving = [...new Set(list.map((c) => c.move.part))]
+  for (let pass = 0; pass < 3; pass++) for (const id of moving) {
+    const mine = list.filter((c) => c.move.part === id)
+    let me = parts.find((p) => p.id === id)!.start
+    const a = spot(me, S, mine[0].move), b = spot(pose[mine[0].to.part], S, mine[0].to)
+    const turn = new THREE.Quaternion().setFromUnitVectors(a.n, mine[0].kind === 'flush' ? b.n : b.n.clone().negate()), d = b.c.clone().sub(a.c)
+    me = turnBy(me, a.c, turn, planar(mine[0]) ? b.n.clone().multiplyScalar(d.dot(b.n)) : d)
+    full.add(mine[0].id)
+    for (let k = 2; k <= mine.length; k++) for (const whole of planar(mine[k - 1]) ? [true] : [true, false]) {
+      const now = mine[k - 1].id
+      if (whole) full.add(now); else full.delete(now)
+      const f = (p: Pose) => mine.slice(0, k).flatMap((c) => gap(c, full.has(c.id), p, pose[c.to.part], S))
+      // 반대로 뒤집혀 시작하면 못 빠져나오므로 90도씩 돌린 자세에서도 풀어 봅니다
+      const at = spot(me, S, mine[0].move).c
+      const tries = [0, 1, 2, 3].map((q) => () => relax(turnBy(me, at, new THREE.Quaternion().setFromAxisAngle(b.n, (q * Math.PI) / 2 + (q ? 1e-3 : 0))), f))
+      let best: Pose | null = null
+      for (const t of tries) { const p = t(); if (!best || size(f(p)) < size(f(best)) - 1e-6) best = p; if (size(f(best)) < 1e-3) break }
+      if (size(f(best!)) < 0.01 || !whole || planar(mine[k - 1])) { me = best!; break }
+    }
+    pose[id] = me
+  }
+  const bad = list.filter((c) => size(gap(c, full.has(c.id), pose[c.move.part], pose[c.to.part], S)) > 0.06).map((c) => c.id)
   return { pose, bad }
 }
 /** 원형 모서리의 위치를 지문처럼 비교합니다. 같은 볼트끼리는 어느 구멍에 들어가도 맞습니다. */
-export function misplaced(parts: Part[], R: Record<string, Rim[]>, pose: Record<string, Pose>, answer: Record<string, Pose>): string[] {
-  const print = (id: string, p: Pose) => R[id].map((r) => world(p, r).c)
+export function misplaced(parts: Part[], S: Shapes, pose: Record<string, Pose>, answer: Record<string, Pose>): string[] {
+  const print = (id: string, p: Pose) => S[id].rims.map((r) => world(p, r).c)
   const same = (a: THREE.Vector3[], b: THREE.Vector3[]) => a.every((x) => b.some((y) => near(x, y, 0.1)))
   const left = parts.filter((p) => !p.fixed)
   return parts.filter((p) => {
@@ -132,4 +176,11 @@ export const ASM: AsmTask[] = [
     ],
     answer: { cover: { p: [0, 0, 15], q: [0, 0, 0, 1] }, ...Object.fromEntries(holes.map(([x, y], i) => [`b${i}`, { p: [x, y, 3], q: [0, 0, 0, 1] } as Pose])) },
   },
+  {
+    id: 'asm-free', title: '16. 내 부품 조립', free: true, goal: '부품을 하나씩 따로 만든 다음 여기로 불러와 하나로 합쳐 보세요. 실제 제품도 이렇게 만듭니다.',
+    dims: ['볼펜 = 몸통 + 심 + 스프링 + 뚜껑', '각각 따로 만들면 하나만 고치거나 다시 쓰기 쉽습니다'],
+    steps: ['모형 과제나 자유 연습에서 부품을 만들고, 맨 위 [내 부품에 보관]을 누르세요.', '여기 왼쪽의 [부품 가져오기]에서 부품을 고르세요. 첫 부품은 움직이지 않는 기준이 됩니다.', '구멍과 볼트는 [삽입], 평평한 면을 맞댈 때는 [메이트], 옆면을 나란히 맞출 때는 [플러시]를 쓰세요.', '[간섭 검사]로 서로 파고든 곳이 없는지 확인하고, 다 되면 [조립품 저장]을 누르세요.'],
+    hints: ['메이트 하나는 면의 높이만 맞춥니다. 위에 올리려면 메이트로 맞댄 다음, 플러시로 앞면과 옆면을 나란히 맞추세요. 세 번이면 위치가 완전히 정해집니다.'], parts: [], answer: {},
+  },
 ]
+export const STANDARD: { name: string; doc: Doc }[] = [{ name: '볼트 M8 × 20', doc: bolt }, { name: '핀 Ø12 × 20', doc: pinDoc }, { name: '구멍 4개 판', doc: plate(8) }]

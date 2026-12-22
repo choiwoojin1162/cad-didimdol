@@ -1,8 +1,9 @@
 // 실제 크롬으로 과제를 끝까지 해 보는 시험. 개발 서버가 켜져 있어야 합니다.
 import { chromium } from 'playwright-core'
 import { mkdirSync, readFileSync } from 'node:fs'
+import { TASKS } from '../src/tasks.ts'
 const out = process.argv[2] ?? 'shots'; mkdirSync(out, { recursive: true })
-const b = await chromium.launch({ channel: 'chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const b = await chromium.launch({ channel: 'chrome', args: process.env.CI ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'] })
 let bad = 0
 async function run(part) {
 const p = await b.newPage({ viewport: { width: 1440, height: 860 }, acceptDownloads: true })
@@ -16,7 +17,7 @@ const num = async (l, v, i = 0) => { const n = p.locator('.props').getByLabel(l,
 const grade = async () => { await settle(); await T('submit').click(); await T('result').waitFor(); return T('result').innerText() }
 const task = async (id) => { await p.locator('.task').selectOption(id); await settle() }
 
-const t0 = Date.now(); await p.goto(process.argv[3] ?? 'http://localhost:5180/', { timeout: 40000 }); await T('sketch').waitFor({ timeout: 15000 }); console.log('첫 로딩', Date.now() - t0, 'ms')
+const t0 = Date.now(); await p.goto(process.argv[3] || 'http://localhost:5180/', { timeout: 40000 }); await T('sketch').waitFor({ timeout: 15000 }); console.log('첫 로딩', Date.now() - t0, 'ms')
 let r
 if (part === 1) {
 await settle(); await p.waitForTimeout(800); await shot('01-start')
@@ -26,7 +27,7 @@ await T('sketch').click(); await T('plane-XY').click(); await click(0, 0); await
 const def = () => T('defined').innerText(), cls = () => p.locator('.sketcher .ent').first().getAttribute('class')
 ok('막 그리면 보라색(원점에 붙은 위치만 확정)', (await def()).includes('2개') && (await cls()).includes('free'))
 const drag = async (a, b2, button = 'left') => { await p.mouse.move(...a); await p.mouse.down({ button }); await p.mouse.move((a[0] + b2[0]) / 2, (a[1] + b2[1]) / 2); await p.mouse.move(...b2); await p.mouse.up({ button }) }
-await T('select').click(); await drag(await at(40, 30), await at(50, 20)); ok('보라색 모서리를 끌면 크기가 변함', (await p.locator('.props').getByLabel('가로', { exact: true }).inputValue()) === '50' && (await p.locator('.props').getByLabel('세로', { exact: true }).inputValue()) === '20')
+await T('select').click(); await drag(await at(40, 30), await at(50, 20)); await p.waitForTimeout(100); ok('보라색 모서리를 끌면 크기가 변함', (await p.locator('.props').getByLabel('가로', { exact: true }).inputValue()) === '50' && (await p.locator('.props').getByLabel('세로', { exact: true }).inputValue()) === '20')
 await num('가로', 60); await shot('02-sketch'); await num('세로', 30); ok('치수를 넣으면 검은색으로 확정', (await def()).includes('모든 치수가 확정') && !(await cls()).includes('free'))
 await drag(await at(60, 30), await at(70, 45)); ok('확정된 도형은 안 움직이고 이유를 알림', (await p.locator('.props').getByLabel('가로', { exact: true }).inputValue()) === '60' && (await p.locator('.note').innerText()).includes('풀기'))
 const v0 = JSON.parse(await T('sketcher').getAttribute('data-view')); await drag([700, 400], [760, 430], 'middle'); const v1 = JSON.parse(await T('sketcher').getAttribute('data-view')); ok('휠 누르고 끌면 스케치 화면 이동', v1.x < v0.x && v1.y > v0.y && v1.k === v0.k)
@@ -51,7 +52,7 @@ await T('finish').click(); await T('cut').click(); r = await grade(); ok('구멍
 await p.locator('.tree button', { hasText: '스케치2' }).click(); await T('edit').click(); await num('중심 X', 40); await T('finish').click(); ok('위치를 고치면 합격', (await grade()).includes('통과')); await shot('08-plate')
 // 3. 브래킷: 선, 열린 채로 두었다가 이어서 닫기
 await task('bracket'); await T('sketch').click(); await T('plane-XZ').click(); await T('line').click()
-for (const q of [[0, 0], [60, 0], [60, 10], [10, 10]]) await click(...q); await p.keyboard.press('Escape'); ok('Esc로 끝낸 선이 남아 있음', (await p.locator('.sketcher .ent').count()) === 1); ok('열린 선 경고', (await p.locator('.props').innerText()).includes('닫혀 있지')); await shot('09-open')
+for (const q of [[0, 0], [60, 0], [60, 10], [10, 10]]) await click(...q); await p.keyboard.press('Escape'); await p.waitForTimeout(100); ok('Esc로 끝낸 선이 남아 있음', (await p.locator('.sketcher .ent').count()) === 1); ok('열린 선 경고', (await p.locator('.props').innerText()).includes('닫혀 있지')); await shot('09-open')
 for (const q of [[10, 10], [10, 40], [0, 40], [0, 0]]) await click(...q); ok('이어 그려 닫기', (await p.locator('.props').innerText()).includes('선 (닫힘)'))
 await T('finish').click(); await T('extrude').click(); await num('거리', 30); ok('브래킷 합격', (await grade()).includes('통과')); await shot('10-bracket')
 }
@@ -101,12 +102,12 @@ ok('원점 + 숫자 입력이면 바로 완전 확정', (await T('defined').inne
 await task('pillow'); await T('drawing').click(); await p.locator('.sheet svg').waitFor(); await shot('26-drawing'); await p.getByText('도면 닫기').click()
 await p.locator('.task').selectOption('free'); await T('sketch').click(); await T('plane-XY').click(); await T('slot').click(); await click(0, 0); await click(20, 0); await shot('27-slot'); await T('finish').click(); await T('extrude').click(); await settle(); ok('슬롯 돌출', (await p.locator('.tree .bad').count()) === 0)
 }
-if (part === 6) {
 const pickRim = async (part, side, near) => { // 화면에서 실제로 보이는 지점을 찾아 클릭
   const q = await p.evaluate(([id, z, n]) => { const A = window.__asm, L = A.rim[id].map((r, i) => ({ r, i })).filter((o) => Math.sign(o.r.normal[2]) === z).sort((a, b) => Math.hypot(a.r.center[0] - n[0], a.r.center[1] - n[1], a.r.center[2] - n[2]) - Math.hypot(b.r.center[0] - n[0], b.r.center[1] - n[1], b.r.center[2] - n[2])); const i = L[0].i
     for (let k = 0; k < L[0].r.pts.length; k += 3) { const s = A.spot(id, i, k), f = A.find(...s); if (f && f.part === id && f.rim === i) return s } return null }, [part, side, near])
   if (!q) return false; await p.mouse.click(...q); return true }
 const vw = async (n) => p.getByLabel('보기 방향').selectOption(n)
+if (part === 6) {
 await p.locator('.task').selectOption('asm-pin'); await p.waitForFunction(() => window.__asm); await p.waitForTimeout(400); await shot('30-asm')
 await T('submit').click(); ok('안 끼우면 불합격', (await T('result').innerText()).includes('핀'))
 ok('핀 머리 밑면 고르기', await pickRim('pin', -1, [0, 0, 20])); await shot('31-asm-first'); ok('블록 구멍 고르기', await pickRim('base', 1, [30, 20, 20])); await p.waitForTimeout(700); await T('submit').click(); ok('핀 꽂기 합격', (await T('result').innerText()).includes('통과')); await shot('32-asm-pin')
@@ -119,11 +120,92 @@ for (const [i, [x, y]] of [[12, 12], [68, 12], [12, 48], [68, 48]].entries()) ok
 await vw('입체'); await T('submit').click(); ok('덮개 체결 합격(볼트 순서 바꿔도)', (await T('result').innerText()).includes('통과'), await T('result').innerText()); await shot('35-cover')
 await p.reload(); await p.waitForFunction(() => window.__asm); await T('submit').click(); ok('조립도 저장됨', (await T('result').innerText()).includes('통과'))
 }
+// 20~30: 여러 상태에서 화면에 보이는 버튼을 하나도 빠짐없이 눌러 봅니다. 눌러도 화면이 그대로면 실패입니다.
+const answer = (id) => TASKS.find((t) => t.id === id).answer
+const open = async (id, doc) => {
+  await p.locator('.task').selectOption(id === 'block' ? 'plate' : 'block'); await p.evaluate(([i, d]) => localStorage.setItem('dd.doc.' + i, JSON.stringify(d)), [id, doc])
+  await p.locator('.task').selectOption(id); await settle() }
+const top = async () => { await p.getByLabel('보기 방향').selectOption('위'); await p.waitForTimeout(150); const m = await p.locator('main').boundingBox(); await p.mouse.click(m.x + m.width / 2, m.y + m.height / 2) }
+const STATES = Object.fromEntries(Object.entries({ '빈 화면': () => open('block', []), '평면 고르는 중': async () => { await open('block', []); await T('sketch').click() }, '빈 스케치': async () => { await open('block', []); await T('sketch').click(); await T('plane-XY').click() },
+    '도형이 있는 스케치': async () => { await open('block', []); await T('sketch').click(); await T('plane-XY').click(); await click(0, 0); await click(40, 30); await T('select').click(); const q = await at(20, 30); await p.mouse.click(...q) },
+    '완성된 몸체': () => open('holes4', answer('holes4')), '면을 고른 상태': async () => { await open('holes4', answer('holes4')); await top() }, '도면이 열린 상태': async () => { await open('holes4', answer('holes4')); await T('drawing').click(); await p.locator('.sheet svg').waitFor() },
+    '정답 겹치고 채점까지 한 상태': async () => { await open('holes4', answer('holes4')); await T('ghost').click(); await T('submit').click(); await T('result').waitFor() },
+    '자유 연습': () => open('free', answer('block')), '구멍 특성 창': async () => { await open('block', answer('block')); await top(); await T('hole').click(); await settle() }, '쉘 특성 창': async () => { await open('block', answer('block')); await top(); await T('shell').click(); await settle() },
+}).map(([k, v], i) => [20 + i, { [k]: v }]))
+if (STATES[part]) {
+  let pressed = 0
+  await p.evaluate(() => localStorage.setItem('dd.more', 'true')); await p.reload(); await T('sketch').waitFor({ timeout: 15000 }); let events = 0
+  p.on('download', () => events++); p.on('filechooser', () => events++)
+  const sig = () => p.evaluate(() => document.querySelector('.app').outerHTML.replace(/ (style|title|data-under)="[^"]*"/g, ''))
+  // 스케치나 도면에 덮여 사람 눈에 안 보이는 방향 상자는 셈에서 뺍니다
+  const cover = () => p.evaluate(() => { const on = !!document.querySelector('.sketcher,.sheet'); document.querySelectorAll('.viewer button').forEach((b) => b.toggleAttribute('data-under', on)) })
+  const LIST = 'button:not([data-under]):visible:enabled:not([aria-current="true"]):not([aria-checked="true"]):not(.tool.active:not([data-testid=drawing]):not([data-testid=ghost]):not([data-testid=sketch]))'
+  for (const [name, make] of Object.entries(STATES[part])) {
+    await make(); await p.waitForTimeout(100); await cover()
+    const names = await p.locator(LIST).evaluateAll((l) => l.map((x) => x.getAttribute('aria-label') || x.textContent.trim() || x.className)), dead = []
+    const base = await sig()
+    for (let i = 0; i < names.length; i++) {
+      // 도구 설명과 버튼 초점은 무시하고, 화면이 바뀌었을 때만 처음 상태로 되돌립니다
+      if (i && (await sig()) !== base) { await make(); await p.waitForTimeout(60); await cover() }
+      const el = p.locator(LIST).nth(i)
+      // 방향 상자의 뒤쪽 면은 원래 안 보이므로, 그 면은 [보기 방향] 목록으로 확인합니다
+      const back = await el.evaluate((x) => { const r = x.getBoundingClientRect(); return !!x.closest('.cube') && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== x })
+      const canvas = await el.evaluate((x) => !!x.closest('.viewer')), before = await sig(), pic = canvas && (await p.locator('main').screenshot()), e0 = events
+      if (back) { await p.getByLabel('보기 방향').selectOption(names[i]); await p.waitForTimeout(80); if (pic.equals(await p.locator('main').screenshot())) dead.push(names[i]); pressed++; continue }
+      const hit = await el.click({ timeout: 2000 }).then(() => true, () => false)
+      let changed = false
+      for (let k = 0; k < 12 && hit && !changed; k++) { await p.waitForTimeout(k ? 80 : 20); changed = events > e0 || (await sig()) !== before || (pic && k > 0 && !pic.equals(await p.locator('main').screenshot())) }
+      if (!changed) dead.push(names[i] + (hit ? '' : '(가려짐)'))
+      const calm = await p.locator('.busy').waitFor({ state: 'detached', timeout: 6000 }).then(() => true, () => false)
+      if (!calm) dead.push(names[i] + '(계산이 안 끝남)')
+      if (!(await p.locator('.app').count())) { dead.push(names[i] + '(화면이 죽음)'); await p.reload(); await T('sketch').waitFor({ timeout: 15000 }) }
+      if (await p.locator('.sketcher').count()) await T('finish').click().catch(() => {})
+      pressed++ }
+    ok(`[${name}] 버튼 ${names.length}개`, !dead.length && names.length > 5, dead.join(', '))
+  }
+  console.log(`      ${part}부에서 누른 버튼 ${pressed}번`)
+}
+if (part === 10) {
+await open('holes4', answer('holes4')); await T('drawing').click(); await p.locator('.sheet svg').waitFor(); await T('ghost').click(); ok('도면이 열린 채 정답 겹치기를 누르면 도면이 닫히고 겹쳐 보임', !(await p.locator('.sheet').count()) && (await p.locator('.note').innerText()).includes('주황색')); await shot('40-ghost')
+await T('drawing').click(); await p.locator('.sheet svg').waitFor(); await T('submit').click(); await T('result').waitFor(); ok('도면이 열린 채 채점하면 결과가 보임', !(await p.locator('.sheet').count()))
+await T('drawing').click(); await p.locator('.sheet svg').waitFor(); await T('drawing').click(); ok('도면을 다시 누르면 닫힘', !(await p.locator('.sheet').count()))
+await T('drawing').click(); await p.locator('.sheet svg').waitFor(); await p.keyboard.press('Escape'); ok('Esc로 도면 닫힘', !(await p.locator('.sheet').count()))
+let lost = 0; p.on('console', (m) => /context/i.test(m.text()) && /lost|too many/i.test(m.text()) && !/loseContext/.test(m.text()) && lost++)
+for (let i = 0; i < 30; i++) await p.locator('.task').selectOption(TASKS[i % TASKS.length].id)
+await settle(); const alive = await p.locator('main canvas').first().evaluate((c) => !(c.getContext('webgl2')?.isContextLost() ?? true)); ok('과제를 30번 바꿔도 3D 화면이 살아 있음', alive, `경고 ${lost}`)
+{ // 엔진을 일부러 멈춰 봅니다
+  await open('block', answer('block')); const why = p.evaluate(() => window.__cad.hang().then(() => 'done', (e) => e.message)); ok('엔진이 멈추면 15초 뒤 스스로 다시 켜짐', (await why) === 'timeout')
+  ok('다시 켠 뒤 채점까지 됨', (await grade()).includes('통과')) }
+}
+if (part === 11) {
+await open('block', answer('block')); await top(); await p.waitForTimeout(150); await T('hole').click(); await settle(); ok('면을 찍고 구멍', (await p.locator('.tree').innerText()).includes('구멍') && !(await p.locator('.tree .bad').count())); await shot('41-hole')
+await p.getByText('내 부품에 보관').click(); ok('내 부품에 보관', (await p.locator('.note').innerText()).includes('16. 내 부품 조립'))
+await open('block', answer('block')); await top(); await p.waitForTimeout(150); await T('shell').click(); await settle(); ok('윗면을 연 쉘', !(await p.locator('.tree .bad').count())); await p.getByLabel('보기 방향').selectOption('입체'); await shot('42-shell')
+await p.locator('.task').selectOption('asm-free'); await p.waitForFunction(() => window.__asm); await shot('43-free-empty')
+for (const id of ['clash', 'asmstep']) { await T(id).click(); ok(`부품 없이 ${id}: 안내`, (await p.locator('.note').innerText()).length > 5) }
+const bring = async (label) => { const n = await p.locator('.parts > li').count(); await p.getByLabel('부품 가져오기').selectOption({ label }); await p.waitForFunction((k) => window.__asm?.parts.length === k, n + 1); await p.waitForTimeout(150) }
+const own = (await p.getByLabel('부품 가져오기').locator('optgroup[label="내 부품"] option').first().innerText()); await bring(own); await bring('구멍 4개 판'); await bring('볼트 M8 × 20'); await shot('44-parts')
+const ids = await p.evaluate(() => window.__asm.parts.map((q) => q.id))
+const face = async (k, n) => { const q = await p.evaluate(([id, n]) => { const A = window.__asm, i = A.shape[id].flats.findIndex((f) => f.normal.every((v, a) => Math.abs(v - n[a]) < 0.01)); return A.facePt(id, i).find((s) => { const f = A.find(...s); return f && f.part === id && f.face === i }) ?? null }, [ids[k], n]); if (q) await p.mouse.click(...q); return !!q }
+const mated = async (a, na, va, b2, nb, vb) => { await vw(va); const x = await face(a, na); await vw(vb); const y = await face(b2, nb); await p.waitForTimeout(650); return x && y }
+await T('mate').click(); ok('메이트: 판 밑면을 내 부품 윗면에', await mated(1, [0, 0, -1], '아래에서', 0, [0, 0, 1], '위') && (await p.locator('.parts .mate').count()) === 1, await p.locator('.note').allInnerTexts().then(String)); await T('flush').click(); ok('플러시로 옆면과 앞면을 나란히', await mated(1, [1, 0, 0], '우측', 0, [1, 0, 0], '우측') && await mated(1, [0, -1, 0], '정면', 0, [0, -1, 0], '정면') && (await p.locator('.parts .mate').count()) === 3, String(await p.locator('.note').allInnerTexts())); await vw('입체'); await shot('45-mate')
+await T('insert').click(); const hole = await p.evaluate((id) => window.__asm.rim[id].filter((r) => r.normal[2] > 0.9)[0].center, ids[1]), head = await p.evaluate((id) => window.__asm.rim[id].filter((r) => r.normal[2] < -0.9).sort((a, b) => b.center[2] - a.center[2])[0].center, ids[2])
+await vw('아래에서'); const h1 = await pickRim(ids[2], -1, head); await vw('위'); const h2 = await pickRim(ids[1], 1, hole); await p.waitForTimeout(650); ok('삽입: 볼트를 판 구멍에', h1 && h2 && (await p.locator('.parts .mate').count()) === 4); await vw('입체'); await shot('46-free-asm')
+await T('clash').click(); await p.waitForFunction(() => /간섭|파고든/.test(document.querySelector('.note')?.textContent ?? '')); ok('간섭 검사: 구멍 없는 곳에 박힌 볼트를 찾아냄', (await p.locator('.note').innerText()).includes('볼트'), await p.locator('.note').innerText())
+const [dl] = await Promise.all([p.waitForEvent('download'), T('asmstep').click()]); ok('조립품 STEP 저장', readFileSync(await dl.path(), 'utf8').startsWith('ISO-10303-21'))
+{ const n = () => p.locator('.parts .mate').count(), saw = []
+  await p.locator('.parts .mate button').last().click(); saw.push((await n()) === 3); await T('undo').click(); saw.push((await n()) === 4); await T('redo').click(); saw.push((await n()) === 3); await T('undo').click()
+  await p.getByText('힌트 보기').click(); saw.push(await p.locator('.hints li').count() === 1); await T('clash').click(); await p.locator('.note').waitFor(); await p.locator('.note button').click(); saw.push(!(await p.locator('.note').count()))
+  await vw('정면'); const pic = await p.locator('main').screenshot(); await p.getByLabel('처음 각도로 보기').click(); await p.waitForTimeout(100); saw.push(!pic.equals(await p.locator('main').screenshot()))
+  ok('조립 화면의 지우기, 취소, 다시, 힌트, 닫기, 처음 각도', saw.every(Boolean), saw.join()) }
+await p.reload(); await p.waitForFunction(() => window.__asm?.parts.length === 3); ok('조립도 저장됨(부품과 구속)', (await p.locator('.parts .mate').count()) === 4)
+await p.getByRole('button', { name: '볼트 M8 × 20 빼기' }).click(); await p.waitForFunction(() => window.__asm?.parts.length === 2); ok('부품 빼기', (await p.locator('.parts .mate').count()) === 3)
+await p.getByRole('button', { name: `${own} 빼기` }).click(); await p.waitForFunction(() => window.__asm?.parts.length === 1); ok('기준 부품을 빼도 다음 부품이 기준이 됨', (await p.locator('.parts').innerText()).includes('고정') && !(await p.locator('.parts .mate').count()))
+await p.getByText('처음부터 다시').click(); await p.waitForFunction(() => window.__asm?.parts.length === 0); ok('조립 비우기', !(await p.locator('.parts > li').count()))
+}
 ok(`${part}부 콘솔 오류 없음`, !errs.length, errs.join('\n')); await p.close()
 }
-// 과제 묶음은 서로 독립이라 3개씩 동시에 돌립니다 (저장 공간도 따로)
-const res = []
-const todo = (process.argv[4] ?? '1,2,3,4,5,6').split(',').map(Number)
-await Promise.all([0, 1, 2].map(async () => { for (let n; (n = todo.shift());) res.push(await run(n).then(() => ({}), (reason) => ({ status: 'rejected', n, reason }))) }))
-res.forEach((x) => { if (x.status === 'rejected') { bad++; console.log(`FAIL ${x.n}부 중단:`, String(x.reason).slice(0, 500)) } })
+// 과제 묶음은 서로 독립이라 4개씩 동시에 돌립니다 (저장 공간도 따로)
+const todo = (process.argv[4] ?? '10,11,20,21,22,23,24,25,26,27,28,29,30,1,2,3,4,5,6').split(',').map(Number)
+await Promise.all([0, 1, 2, 3].map(async () => { for (let n; (n = todo.shift());) await run(n).catch((e) => { bad++; console.log(`FAIL ${n}부 중단:`, String(e.stack ?? e).slice(0, 700)) }) }))
 await b.close(); console.log(bad ? `실패 ${bad}` : '모두 통과'); process.exit(bad ? 1 : 0)

@@ -29,13 +29,20 @@ export type PatternFeature = {
 export type MirrorFeature = { id: string; type: 'mirror'; name: string; targetId: string; axis: 'V' | 'H'; at: number }
 type EdgeWork<T> = { id: string; type: T; name: string; size: number; where: 'pick' | 'vertical' | 'top' | 'all'; edges: number[][] }
 export type EdgeFeature = EdgeWork<'fillet'> | EdgeWork<'chamfer'>
-export type Feature = SketchFeature | ExtrudeFeature | RevolveFeature | PatternFeature | MirrorFeature | EdgeFeature
+/** 면 위의 한 점에 뚫는 구멍. u, v는 그 평면의 좌표입니다. */
+export type HoleFeature = {
+  id: string; type: 'hole'; name: string; plane: PlaneName; offset: number; dir: 1 | -1; u: number; v: number
+  d: number; through: boolean; depth: number; bore: boolean; bd: number; bdepth: number
+}
+export type FaceRef = { plane: PlaneName; offset: number; dir: 1 | -1 }
+export type ShellFeature = { id: string; type: 'shell'; name: string; t: number; open: FaceRef[] }
+export type Feature = HoleFeature | ShellFeature | SketchFeature | ExtrudeFeature | RevolveFeature | PatternFeature | MirrorFeature | EdgeFeature
 export type Doc = Feature[]
 
 export type ErrorCode =
   | 'SKETCH_EMPTY' | 'SKETCH_OPEN' | 'SKETCH_INVALID' | 'SKETCH_MISSING' | 'REVOLVE_AXIS_CROSS'
   | 'CUT_NO_BODY' | 'CUT_NO_EFFECT' | 'CUT_ALL' | 'BAD_VALUE' | 'BODY_SPLIT' | 'KERNEL_FAIL'
-  | 'TARGET_MISSING' | 'BAD_COUNT' | 'NO_BODY' | 'NO_EDGE' | 'EDGE_LOST' | 'EDGE_TOO_BIG'
+  | 'TARGET_MISSING' | 'BAD_COUNT' | 'NO_BODY' | 'NO_EDGE' | 'EDGE_LOST' | 'EDGE_TOO_BIG' | 'BORE_SMALL' | 'FACE_LOST' | 'SHELL_FAIL'
 export type FeatureError = { featureId: string; code: ErrorCode }
 
 export type Metrics = { volume: number; area: number; size: [number, number, number]; min: [number, number, number]; solids: number }

@@ -119,28 +119,27 @@ export function Sketcher({ sketch, mesh, tool, snap, selected, onSelect, onAdd, 
   }
 
   // 그리는 중에 숫자를 치면 치수로 받습니다: 선 "60", 사각형 "60,40", 원 "16"(지름), 다각형 "24"(맞변), 슬롯 "30"(중심거리)
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).matches('input,select,textarea') || e.ctrlKey || e.metaKey) return
-      if (!draft) { if (e.key === 'Escape') onIdleEsc(); return }
-      if (e.key === 'Escape') { e.preventDefault(); if (typed) setTyped(''); else if (draft.tool === 'line') endLine(draft, false); else setDraft(null); return }
-      if (/^[0-9.,]$/.test(e.key)) { e.preventDefault(); setTyped((t) => t + e.key); return }
-      if (e.key === 'Backspace') { e.preventDefault(); if (typed) setTyped((t) => t.slice(0, -1)); else setDraft(draft.pts.length > 1 ? { ...draft, pts: draft.pts.slice(0, -1), typed: draft.typed.filter((i) => i < draft.pts.length - 2), resume: draft.resume && draft.pts.length > draft.resume.pts.length ? draft.resume : undefined } : null); return }
-      if (e.key !== 'Enter') return
-      e.preventDefault()
-      const v = typed.split(',').map(Number), a = draft.pts.at(-1)!
-      if (!typed) { if (draft.tool === 'line') endLine(draft, false); return }
-      if (!v.every((n) => n > 0)) return
-      const dx = cur[0] - a[0], dy = cur[1] - a[1]
-      if (draft.tool === 'rect' && v.length === 2) finish(draft, [a[0] + v[0] * (dx < 0 ? -1 : 1), a[1] + v[1] * (dy < 0 ? -1 : 1)], ['w', 'h'])
-      if (draft.tool === 'circle') finish(draft, [a[0] + v[0] / 2, a[1]], ['d'])
-      if (draft.tool === 'poly') finish(draft, [a[0] + v[0] / 2, a[1]], ['s'])
-      if (draft.tool === 'slot') finish(draft, Math.abs(dy) > Math.abs(dx) ? [a[0], a[1] + v[0] / 2] : [a[0] + v[0] / 2, a[1]], ['l'])
-      if (draft.tool === 'line') addPoint(Math.abs(dx) >= Math.abs(dy) ? [r2(a[0] + v[0] * (dx < 0 ? -1 : 1)), a[1]] : [a[0], r2(a[1] + v[0] * (dy < 0 ? -1 : 1))], true)
-    }
-    addEventListener('keydown', key)
-    return () => removeEventListener('keydown', key)
-  })
+  // 듣는 함수는 한 번만 붙입니다. 그릴 때마다 다시 붙이면 다른 Esc 처리와 겹칠 때 키를 놓칩니다.
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => {})
+  onKey.current = (e) => {
+    if ((e.target as HTMLElement).matches('input,select,textarea') || e.ctrlKey || e.metaKey) return
+    if (!draft) { if (e.key === 'Escape') onIdleEsc(); return }
+    if (e.key === 'Escape') { e.preventDefault(); if (typed) setTyped(''); else if (draft.tool === 'line') endLine(draft, false); else setDraft(null); return }
+    if (/^[0-9.,]$/.test(e.key)) { e.preventDefault(); setTyped((t) => t + e.key); return }
+    if (e.key === 'Backspace') { e.preventDefault(); if (typed) setTyped((t) => t.slice(0, -1)); else setDraft(draft.pts.length > 1 ? { ...draft, pts: draft.pts.slice(0, -1), typed: draft.typed.filter((i) => i < draft.pts.length - 2), resume: draft.resume && draft.pts.length > draft.resume.pts.length ? draft.resume : undefined } : null); return }
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    const v = typed.split(',').map(Number), a = draft.pts.at(-1)!
+    if (!typed) { if (draft.tool === 'line') endLine(draft, false); return }
+    if (!v.every((n) => n > 0)) return
+    const dx = cur[0] - a[0], dy = cur[1] - a[1]
+    if (draft.tool === 'rect' && v.length === 2) finish(draft, [a[0] + v[0] * (dx < 0 ? -1 : 1), a[1] + v[1] * (dy < 0 ? -1 : 1)], ['w', 'h'])
+    if (draft.tool === 'circle') finish(draft, [a[0] + v[0] / 2, a[1]], ['d'])
+    if (draft.tool === 'poly') finish(draft, [a[0] + v[0] / 2, a[1]], ['s'])
+    if (draft.tool === 'slot') finish(draft, Math.abs(dy) > Math.abs(dx) ? [a[0], a[1] + v[0] / 2] : [a[0] + v[0] / 2, a[1]], ['l'])
+    if (draft.tool === 'line') addPoint(Math.abs(dx) >= Math.abs(dy) ? [r2(a[0] + v[0] * (dx < 0 ? -1 : 1)), a[1]] : [a[0], r2(a[1] + v[0] * (dy < 0 ? -1 : 1))], true)
+  }
+  useEffect(() => { const f = (e: KeyboardEvent) => onKey.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f) }, [])
 
   const down = (e: React.PointerEvent) => {
     svg.current!.setPointerCapture(e.pointerId)
