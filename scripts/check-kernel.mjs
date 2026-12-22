@@ -13,7 +13,14 @@ const near = (a, b, t = 1e-3) => Math.abs(a - b) <= Math.abs(b) * t + 1e-6
 const mk = (d) => K.buildShape(structuredClone(d))
 const pi = Math.PI
 const want = { block: 48000, plate: 40000 - pi * 64 * 10, bracket: 900 * 30, shaft: pi * (400 * 10 + 100 * 30),
-  flange: 80 * 60 * 12 + pi * 400 * 20 - pi * 100 * 32 - 4 * pi * 16 * 12 }
+  flange: 80 * 60 * 12 + pi * 400 * 20 - pi * 100 * 32 - 4 * pi * 16 * 12,
+  holes4: 48000 - 4 * pi * 16 * 8, ring: (pi * (45 ** 2 - 15 ** 2) - 6 * pi * 4.5 ** 2) * 10,
+  // 윗면 모따기: 둘레를 따라 안쪽으로 t만큼 들어간 넓이를 깊이 2까지 적분
+  trim: (2400 - (4 - pi) * 64) * 20 - ((200 - 64 + 16 * pi) * 2 - pi * 8 / 3),
+  mirror: 40000 + 2 * pi * 100 * 15, nut: (24 ** 2 * Math.sqrt(3) / 2 - pi * 49) * 12,
+  pillow: (1800 + 50 * 35 + pi * 625 / 2 - pi * 156.25) * 40 - 2 * pi * 25 * 15,
+  pulley: pi * ((1600 * 16 + 900 * 6 + 2 * 4 * (1600 + 1200 + 900) / 3) - 100 * 30) - 4 * pi * 16 * 30,
+  rib: 1300 * 50 + 800 * 10 - 2 * pi * 25 * 10 }
 for (const t of TASKS) {
   const { shape, errors } = mk(t.answer); const m = K.metrics(shape)
   ok(`${t.id} 부피 = 손계산`, !errors.length && near(m.volume, want[t.id]) && m.solids === 1, m.volume.toFixed(1))
@@ -27,6 +34,10 @@ for (const p of Object.keys(FRAMES)) {
   const c = to3(p, 6.5, 6, 12), k = shape.boundingBox.center
   ok(`${p} 화면 좌표 = 커널 좌표`, c.every((v, i) => Math.abs(v - k[i]) < 1e-3), k.map((v) => v.toFixed(2)).join())
 }
+for (const t of TASKS) { const v = K.views(structuredClone(t.answer)); ok(`${t.id} 3면도`, ['front', 'top', 'right'].every((k) => v[k].visible.length && v[k].box[2] > 0), Object.values(v).map((q) => q.hidden.length).join()) }
+const one = mk([{ id: 's', type: 'sketch', plane: 'XY', offset: 0, dir: 1, entities: [{ id: 'q', kind: 'slot', cx: 5, cy: 5, l: 30, d: 10, v: true }] }, { id: 'e', type: 'extrude', sketchId: 's', op: 'add', distance: 4, mid: true }]).shape
+ok('세로 슬롯 부피와 방향', near(K.metrics(one).volume, (300 + pi * 25) * 4) && near(K.metrics(one).size[1], 40) && near(K.metrics(one).min[2], -2))
+ok('모서리 선: 이음매는 숨기고 진짜 모서리만 24개', K.meshOf(mk(TASKS.find((t) => t.id === 'trim').answer).shape).edgeGroups.length === 24)
 const plate = TASKS[1].answer, target = mk(plate).shape
 const edit = (f) => { const d = structuredClone(plate); f(d); return d }
 for (const mm of [1, 5]) {
@@ -47,4 +58,22 @@ code('축을 넘은 회전', [S([{ ...R, x: -5 }], 'XZ'), { id: 'e', type: 'revo
 code('몸체 없이 잘라내기', [S([R]), { ...E, op: 'cut' }], 'CUT_NO_BODY')
 code('빗나간 잘라내기', [S([R]), E, { ...S([{ ...R, x: 50 }]), id: 's2' }, { ...E, id: 'e2', sketchId: 's2', op: 'cut', through: true }], 'CUT_NO_EFFECT')
 code('떨어진 몸체', [S([R]), E, { ...S([{ ...R, x: 50 }]), id: 's2' }, { ...E, id: 'e2', sketchId: 's2' }], 'BODY_SPLIT')
+const F = (o) => ({ id: 'f', type: 'fillet', size: 3, where: 'pick', edges: [[0, 0, 2.5]], ...o })
+ok('고른 모서리만 모깎기', near(K.metrics(mk([S([R]), E, F()]).shape).volume, 500 - (1 - pi / 4) * 9 * 5))
+code('너무 큰 모깎기', [S([R]), E, F({ size: 30 })], 'EDGE_TOO_BIG')
+code('사라진 모서리', [S([R]), E, F({ edges: [[99, 0, 0]] })], 'EDGE_LOST')
+code('패턴 개수', [S([R]), E, { id: 'p', type: 'pattern', targetId: 'e', kind: 'circ', n: 2.5, angle: 360, cu: 0, cv: 0 }], 'BAD_COUNT')
+// 치수 확정
+const D = await import('../src/dims.ts')
+let q = { id: 'q', kind: 'rect', x: 0, y: 0, w: 30, h: 20 }
+ok('막 그린 사각형은 자유값 4개', D.freeCount(q) === 4); q = D.pin(D.pin(q, 'x'), 'y'); q = D.setDim(q, 'w', 60)
+ok('원점+가로 확정이면 자유값 1개', D.freeCount(q) === 1 && q.w === 60)
+let g1 = D.drag(q, { x: 1, y: 1 }, 7, 5); ok('끌면 정해지지 않은 세로만 변함', g1.e.w === 60 && g1.e.h === 25 && g1.moved)
+q = D.setDim(q, 'h', 40); ok('모두 확정되면 움직이지 않음', D.freeCount(q) === 0 && !D.drag(q, null, 5, 5).moved)
+let L = { id: 'l', kind: 'line', closed: true, pts: [[0, 0], [50, 0], [50, 12], [15, 12], [15, 35], [0, 35]] }
+L = D.pin(D.pin(L, 'X0'), 'Y0'); for (const [k, v] of [['L0', 60], ['L1', 10], ['L5', 40], ['L4', 10]]) L = D.setDim(L, k, v)
+ok('ㄴ자는 원점과 치수 4개로 완전히 정해짐', D.freeCount(L) === 0 && JSON.stringify(L.pts) === '[[0,0],[60,0],[60,10],[10,10],[10,40],[0,40]]', JSON.stringify(L.pts))
+ok('남는 치수는 참조가 되고 중복 입력은 거절', D.dimState(L, 'L2') === 'ref' && D.setDim(L, 'L2', 5) === null)
+ok('확정 치수를 바꾸면 따라 움직임', JSON.stringify(D.setDim(L, 'L0', 80).pts) === '[[0,0],[80,0],[80,10],[10,10],[10,40],[0,40]]')
+const rv = D.reverseLine({ id: 'l', kind: 'line', closed: false, pts: [[0, 0], [9, 0], [9, 4]], fix: { L0: true, X0: true } }); ok('선 뒤집기', rv.fix.L1 && rv.fix.X2 && D.dimValue(rv, 'L1') === 9)
 console.log(bad ? `\n실패 ${bad}건` : '\n모두 통과'); process.exit(bad ? 1 : 0)

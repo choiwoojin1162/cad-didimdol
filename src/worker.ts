@@ -9,6 +9,7 @@ const ready = (async () => { setOC(await (opencascade as any)({ locateFile: () =
 const api = {
   ready: async () => true,
   build: async (doc: Doc) => K.build(doc),
+  views: async (doc: Doc) => K.views(doc),
   step: async (doc: Doc) => K.toStep(doc),
   grade: async (doc: Doc, answer: Doc) => {
     const g = K.buildShape(doc).shape

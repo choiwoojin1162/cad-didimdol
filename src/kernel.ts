@@ -1,12 +1,14 @@
 // CAD 커널: 피처 목록(JSON) -> 형상. 웹 워커와 Node 시험이 같은 파일을 씁니다.
 import {
-  draw, drawCircle, drawRectangle, exportSTEP, importSTEP, measureArea, measureVolume,
+  draw, drawCircle, drawProjection, drawRectangle, exportSTEP, importSTEP, measureArea, measureVolume,
 } from 'replicad'
 import type { Drawing, Shape3D } from 'replicad'
 import type {
-  BuildResult, Doc, Entity, ErrorCode, FeatureError, GradeResult, MeshData, Metrics, Pt, SketchFeature,
+  BuildResult, Doc, EdgeFeature, Entity, ErrorCode, ExtrudeFeature, FeatureError, GradeResult, MeshData, Metrics, MirrorFeature, PatternFeature, RevolveFeature, SketchFeature, Views,
 } from './types.ts'
 import { FRAMES } from './frames.ts'
+import { outline, polyArea } from './geom.ts'
+import type { Pt } from './types.ts'
 
 class CadError extends Error {
   code: ErrorCode
@@ -17,20 +19,6 @@ const FAR = 2000
 const pos = (n: number) => Number.isFinite(n) && n > 0
 
 // ---------- 스케치 ----------
-function outline(e: Entity): Pt[] {
-  if (e.kind === 'rect') return [[e.x, e.y], [e.x + e.w, e.y], [e.x + e.w, e.y + e.h], [e.x, e.y + e.h]]
-  if (e.kind === 'circle')
-    return Array.from({ length: 48 }, (_, i) => {
-      const a = (i / 48) * Math.PI * 2
-      return [e.cx + (e.d / 2) * Math.cos(a), e.cy + (e.d / 2) * Math.sin(a)] as Pt
-    })
-  return e.pts
-}
-function polyArea(p: Pt[]) {
-  let s = 0
-  p.forEach((a, i) => { const b = p[(i + 1) % p.length]; s += a[0] * b[1] - b[0] * a[1] })
-  return Math.abs(s / 2)
-}
 function selfCrosses(p: Pt[]) {
   const side = (a: Pt, b: Pt, c: Pt) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
   for (let i = 0; i < p.length; i++)
@@ -52,8 +40,14 @@ function inside(pt: Pt, poly: Pt[]) {
 function toDrawing(e: Entity): Drawing {
   if (e.kind === 'rect') return drawRectangle(e.w, e.h).translate(e.x + e.w / 2, e.y + e.h / 2)
   if (e.kind === 'circle') return drawCircle(e.d / 2).translate(e.cx, e.cy)
-  const pen = draw(e.pts[0])
-  e.pts.slice(1).forEach((p) => pen.lineTo(p))
+  if (e.kind === 'slot') {
+    const h = e.l / 2, r = e.d / 2
+    const s = draw([-h, -r]).lineTo([h, -r]).threePointsArcTo([h, r], [h + r, 0]).lineTo([-h, r]).threePointsArcTo([-h, -r], [-h - r, 0]).close()
+    return (e.v ? s.rotate(90, [0, 0]) : s).translate(e.cx, e.cy)
+  }
+  const pts = e.kind === 'poly' ? outline(e) : e.pts
+  const pen = draw(pts[0])
+  pts.slice(1).forEach((p) => pen.lineTo(p))
   return pen.close()
 }
 
@@ -64,6 +58,8 @@ export function profile(sk: SketchFeature): Drawing {
     if (e.kind === 'line' && !e.closed) throw new CadError('SKETCH_OPEN')
     if (e.kind === 'rect' && !(pos(e.w) && pos(e.h))) throw new CadError('BAD_VALUE')
     if (e.kind === 'circle' && !pos(e.d)) throw new CadError('BAD_VALUE')
+    if (e.kind === 'slot' && !(pos(e.d) && pos(e.l))) throw new CadError('BAD_VALUE')
+    if (e.kind === 'poly' && !(pos(e.s) && Number.isInteger(e.n) && e.n >= 3 && e.n <= 24)) throw new CadError('BAD_VALUE')
     if (e.kind === 'line' && (e.pts.length < 3 || polyArea(e.pts) < 1e-6 || selfCrosses(e.pts)))
       throw new CadError('SKETCH_INVALID')
   }
@@ -84,48 +80,141 @@ function crossesAxis(sk: SketchFeature, axis: 'V' | 'H') {
 }
 
 // ---------- 형상 만들기 ----------
+/** 패턴과 대칭이 다시 쓰도록, 작업마다 더하거나 뺀 덩어리를 기억합니다. */
+type Tools = { shapes: Shape3D[]; op: 'add' | 'cut'; sk: SketchFeature }
+type P3 = [number, number, number]
+const whole = (n: number) => Number.isInteger(n) && n >= 1 && n <= 60
+
+function makeTool(f: ExtrudeFeature | RevolveFeature, sk: SketchFeature): Shape3D {
+  const d = profile(sk)
+  if (f.type === 'extrude') {
+    if (f.op === 'cut' && f.through) return d.sketchOnPlane(sk.plane, sk.offset - FAR / 2).extrude(FAR) as Shape3D
+    if (!pos(f.distance)) throw new CadError('BAD_VALUE')
+    if (f.mid) return d.sketchOnPlane(sk.plane, sk.offset - f.distance / 2).extrude(f.distance) as Shape3D
+    // 기본 방향: 돌출은 면 바깥쪽, 잘라내기는 안쪽
+    const sign = sk.dir * (f.op === 'cut' ? -1 : 1) * (f.flip ? -1 : 1)
+    return d.sketchOnPlane(sk.plane, sk.offset).extrude(sign * f.distance) as Shape3D
+  }
+  if (!(f.angle > 0 && f.angle <= 360)) throw new CadError('BAD_VALUE')
+  if (crossesAxis(sk, f.axis)) throw new CadError('REVOLVE_AXIS_CROSS')
+  const fr = FRAMES[sk.plane]
+  return d.sketchOnPlane(sk.plane, sk.offset)
+    .revolve(f.axis === 'V' ? fr.y : fr.x, { origin: fr.n.map((n) => n * sk.offset) as P3, angle: f.angle }) as Shape3D
+}
+
+function copies(f: PatternFeature | MirrorFeature, t: Tools): Shape3D[] {
+  const fr = FRAMES[t.sk.plane]
+  const at = (u: number, v: number) => fr.x.map((x, i) => x * u + fr.y[i] * v) as P3
+  if (f.type === 'mirror') {
+    const o = f.axis === 'V' ? at(f.at, 0) : at(0, f.at)
+    const n = (f.axis === 'V' ? fr.x : fr.y).map(Math.abs)
+    return t.shapes.map((s) => s.clone().mirror(n[0] ? 'YZ' : n[1] ? 'XZ' : 'XY', o) as Shape3D)
+  }
+  const out: Shape3D[] = []
+  if (f.kind === 'rect') {
+    if (!whole(f.nx) || !whole(f.ny) || f.nx * f.ny > 200) throw new CadError('BAD_COUNT')
+    if ((f.nx > 1 && !f.dx) || (f.ny > 1 && !f.dy)) throw new CadError('BAD_VALUE')
+    for (let i = 0; i < f.nx; i++) for (let j = 0; j < f.ny; j++)
+      if (i || j) for (const s of t.shapes) out.push(s.clone().translate(at(i * f.dx, j * f.dy)) as Shape3D)
+  } else {
+    if (!whole(f.n)) throw new CadError('BAD_COUNT')
+    if (!(f.angle > 0 && f.angle <= 360)) throw new CadError('BAD_VALUE')
+    const step = f.angle === 360 ? 360 / f.n : f.angle / Math.max(1, f.n - 1)
+    for (let i = 1; i < f.n; i++) for (const s of t.shapes) out.push(s.clone().rotate(i * step, at(f.cu, f.cv), fr.n) as Shape3D)
+  }
+  return out
+}
+
+/** 양쪽 면이 매끄럽게 이어지는 선(원기둥의 이음매)은 모서리가 아닙니다. */
+function realEdges(s: Shape3D) {
+  const faces = s.faces.map((f) => ({ f, ids: new Set(f.edges.map((e) => e.hashCode)) }))
+  return s.edges.filter((e) => {
+    const near = faces.filter((q) => q.ids.has(e.hashCode))
+    if (near.length < 2) return false
+    const p = e.pointAt(0.5)
+    const [a, b] = near.map((q) => q.f.normalAt(p).toTuple())
+    // 곡면의 법선은 길이가 1이 아닐 수 있어 각도로 비교합니다
+    return Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b)) < 0.9999
+  })
+}
+function dressEdges(body: Shape3D, f: EdgeFeature): Shape3D {
+  if (!pos(f.size)) throw new CadError('BAD_VALUE')
+  const top = body.boundingBox.bounds[1][2]
+  const mid = (e: { pointAt: (n: number) => { toTuple: () => P3 } }) => e.pointAt(0.5).toTuple()
+  const flat = (e: any) => [0, 0.5, 1].every((t) => Math.abs(e.pointAt(t).toTuple()[2] - top) < 1e-3)
+  const edges = realEdges(body).filter((e) =>
+    f.where === 'all' ? true
+      : f.where === 'top' ? flat(e)
+        : f.where === 'vertical' ? e.geomType === 'LINE' && Math.hypot(...(e.tangentAt(0.5).toTuple().slice(0, 2) as [number, number])) < 1e-4
+          : f.edges.some((p) => Math.hypot(...mid(e).map((v, i) => v - p[i])) < 0.02))
+  if (!edges.length) throw new CadError(f.where === 'pick' && f.edges.length ? 'EDGE_LOST' : 'NO_EDGE')
+  const ids = new Set(edges.map((e) => e.hashCode))
+  const lost = f.where === 'pick' && edges.length < f.edges.length
+  let out: Shape3D
+  try {
+    const size = (e: { hashCode: number }) => (ids.has(e.hashCode) ? f.size : null)
+    out = (f.type === 'fillet' ? body.fillet(size) : body.chamfer(size)) as Shape3D
+    if (!(measureVolume(out) > 0) || Math.abs(measureVolume(out) - measureVolume(body)) < 1e-6) throw 0
+  } catch { throw new CadError('EDGE_TOO_BIG') }
+  if (lost) throw new CadError('EDGE_LOST')
+  return out
+}
+
 export function buildShape(doc: Doc): { shape: Shape3D | null; errors: FeatureError[] } {
   let body: Shape3D | null = null
   const errors: FeatureError[] = []
+  const made = new Map<string, Tools>()
   for (const f of doc) {
     try {
       if (f.type === 'sketch') { if (f.entities.length) profile(f); continue }
-      const sk = doc.find((s): s is SketchFeature => s.type === 'sketch' && s.id === f.sketchId)
-      if (!sk) throw new CadError('SKETCH_MISSING')
-      if (f.op === 'cut' && !body) throw new CadError('CUT_NO_BODY')
-      const d = profile(sk)
-      let tool: Shape3D
-      if (f.type === 'extrude') {
-        if (f.op === 'cut' && f.through) {
-          tool = d.sketchOnPlane(sk.plane, sk.offset - FAR / 2).extrude(FAR) as Shape3D
-        } else {
-          if (!pos(f.distance)) throw new CadError('BAD_VALUE')
-          // 기본 방향: 돌출은 면 바깥쪽, 잘라내기는 안쪽
-          const sign = sk.dir * (f.op === 'cut' ? -1 : 1) * (f.flip ? -1 : 1)
-          tool = d.sketchOnPlane(sk.plane, sk.offset).extrude(sign * f.distance) as Shape3D
-        }
-      } else {
-        if (!(f.angle > 0 && f.angle <= 360)) throw new CadError('BAD_VALUE')
-        if (crossesAxis(sk, f.axis)) throw new CadError('REVOLVE_AXIS_CROSS')
-        const fr = FRAMES[sk.plane]
-        const origin = fr.n.map((n) => n * sk.offset) as [number, number, number]
-        tool = d.sketchOnPlane(sk.plane, sk.offset)
-          .revolve(f.axis === 'V' ? fr.y : fr.x, { origin, angle: f.angle }) as Shape3D
+      if (f.type === 'fillet' || f.type === 'chamfer') {
+        if (!body) throw new CadError('NO_BODY')
+        body = dressEdges(body, f)
+        continue
       }
-      if (!body) { body = tool; continue }
-      const before = measureVolume(body)
-      const next = (f.op === 'cut' ? body.cut(tool) : body.fuse(tool)) as Shape3D
-      const after = measureVolume(next)
-      if (f.op === 'cut' && Math.abs(after) < 1e-3) throw new CadError('CUT_ALL')
-      if (f.op === 'cut' && before - after < 1e-3) throw new CadError('CUT_NO_EFFECT')
+      let t: Tools
+      if (f.type === 'pattern' || f.type === 'mirror') {
+        const src = made.get(f.targetId)
+        if (!src) throw new CadError('TARGET_MISSING')
+        t = { ...src, shapes: copies(f, src) }
+        // 패턴을 다시 복사할 때는 원본까지 함께 복사합니다
+        made.set(f.id, { ...src, shapes: [...src.shapes, ...t.shapes] })
+        if (!t.shapes.length) continue
+      } else {
+        const sk = doc.find((s): s is SketchFeature => s.type === 'sketch' && s.id === f.sketchId)
+        if (!sk) throw new CadError('SKETCH_MISSING')
+        if (f.op === 'cut' && !body) throw new CadError('CUT_NO_BODY')
+        t = { shapes: [makeTool(f, sk)], op: f.op, sk }
+        made.set(f.id, t)
+      }
+      let next: Shape3D | null = body
+      for (const tool of t.shapes) next = !next ? (tool.clone() as Shape3D) : ((t.op === 'cut' ? next.cut(tool) : next.fuse(tool)) as Shape3D)
+      if (body && t.op === 'cut') {
+        const after = measureVolume(next!)
+        if (Math.abs(after) < 1e-3) throw new CadError('CUT_ALL')
+        if (measureVolume(body) - after < 1e-3) throw new CadError('CUT_NO_EFFECT')
+      }
       body = next
-      if (solidCount(body) > 1) errors.push({ featureId: f.id, code: 'BODY_SPLIT' })
+      if (solidCount(body!) > 1) errors.push({ featureId: f.id, code: 'BODY_SPLIT' })
     } catch (e) {
       errors.push({ featureId: f.id, code: e instanceof CadError ? e.code : 'KERNEL_FAIL' })
       if (!(e instanceof CadError)) console.warn('kernel', f, e)
     }
   }
   return { shape: body, errors }
+}
+
+/** 제3각법 도면: 정면도, 평면도, 우측면도. 안 보이는 선은 따로 돌려줍니다. */
+export function views(doc: Doc): Views | null {
+  const { shape } = buildShape(doc)
+  if (!shape) return null
+  const one = (v: 'front' | 'top' | 'right') => {
+    const p = drawProjection(shape, v)
+    const paths = (d: Drawing) => { try { return (d.toSVGPaths() as (string | string[])[]).flat() } catch { return [] } }
+    const [a, b] = p.visible.boundingBox.bounds
+    return { visible: paths(p.visible), hidden: paths(p.hidden), box: [a[0], -b[1], b[0] - a[0], b[1] - a[1]] as [number, number, number, number] }
+  }
+  return { front: one('front'), top: one('top'), right: one('right') }
 }
 
 function solidCount(s: Shape3D) {
@@ -135,14 +224,25 @@ function solidCount(s: Shape3D) {
 export function metrics(s: Shape3D): Metrics {
   const [a, b] = s.boundingBox.bounds
   const size = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as [number, number, number]
-  return { volume: measureVolume(s), area: measureArea(s), size, solids: solidCount(s) }
+  return { volume: measureVolume(s), area: measureArea(s), size, min: [...a] as [number, number, number], solids: solidCount(s) }
+}
+function realLines(s: Shape3D, m: { lines: number[]; edgeGroups: { start: number; count: number; edgeId: number }[] }) {
+  const real = new Map(realEdges(s).map((e) => [e.hashCode, e.pointAt(0.5).toTuple() as number[]]))
+  const edges: number[] = [], edgeGroups: MeshData['edgeGroups'] = []
+  for (const g of m.edgeGroups) {
+    const mid = real.get(g.edgeId)
+    if (!mid) continue
+    edgeGroups.push({ start: edges.length / 3, count: g.count, mid })
+    for (let i = g.start * 3; i < (g.start + g.count) * 3; i++) edges.push(m.lines[i])
+  }
+  return { edges: new Float32Array(edges), edgeGroups }
 }
 export function meshOf(s: Shape3D): MeshData {
   const m = s.mesh({ tolerance: 0.05, angularTolerance: 0.2 })
   const e = s.meshEdges({ tolerance: 0.05, angularTolerance: 0.2 })
   return {
     positions: new Float32Array(m.vertices), normals: new Float32Array(m.normals), indices: new Uint32Array(m.triangles),
-    faceGroups: m.faceGroups, edges: new Float32Array(e.lines),
+    faceGroups: m.faceGroups, ...realLines(s, e),
   }
 }
 export function build(doc: Doc): BuildResult {

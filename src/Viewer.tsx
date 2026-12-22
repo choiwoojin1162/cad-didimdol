@@ -3,11 +3,16 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Doc, MeshData, PlaneName } from './types.ts'
 import { FRAMES, to3 } from './frames.ts'
+import { outline } from './geom.ts'
 
 export type PickedFace = { plane: PlaneName; offset: number; dir: 1 | -1; faceId: number }
+export type Grow = { mesh: MeshData; axis: 0 | 1 | 2; at: number; cut: boolean; spin?: boolean }
 type Props = {
   mesh: MeshData | null; ghost?: MeshData | null; sketches?: Doc; picked?: PickedFace | null
   onPick?: (f: PickedFace | null, reason?: 'curved' | 'slanted') => void; mini?: boolean; fitKey?: string
+  edges?: number[][]; onEdge?: (mid: number[]) => void
+  /** 방금 추가한 작업의 덩어리. 평면에서 자라나는 모습을 보여 줍니다. */
+  grow?: Grow | null
 }
 const geo = (m: MeshData) => {
   const g = new THREE.BufferGeometry()
@@ -26,11 +31,11 @@ const wipe = (g: THREE.Object3D) => {
   g.clear()
 }
 
-export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey }: Props) {
+export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey, edges, onEdge, grow }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const S = useRef<any>(null)
-  const latest = useRef({ mesh, onPick })
-  latest.current = { mesh, onPick }
+  const latest = useRef({ mesh, onPick, onEdge })
+  latest.current = { mesh, onPick, onEdge }
 
   useEffect(() => {
     const el = host.current!
@@ -51,10 +56,14 @@ export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey }: 
       grid.position.z = -0.05
       scene.add(grid, lines([0, 0, 0, 100, 0, 0], 0xc8402f), lines([0, 0, 0, 0, 100, 0], 0x3d8b40), lines([0, 0, 0, 0, 0, 100], 0x2563b8))
     }
-    const body = new THREE.Group(), over = new THREE.Group(), sk = new THREE.Group(), hl = new THREE.Group()
-    scene.add(body, over, sk, hl)
+    const body = new THREE.Group(), over = new THREE.Group(), sk = new THREE.Group(), hl = new THREE.Group(), el2 = new THREE.Group(), gr = new THREE.Group()
+    scene.add(body, over, sk, hl, el2, gr)
     const ctl = new OrbitControls(cam, renderer.domElement)
     ctl.enableDamping = false
+    // Inventor처럼: 휠 누르고 끌기 = 이동, Shift+휠 누르기 = 회전, 휠 굴리기 = 확대
+    ctl.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }
+    const noScroll = (e: MouseEvent) => { if (e.button === 1) e.preventDefault() }
+    renderer.domElement.addEventListener('mousedown', noScroll)
     if (mini) { ctl.enableZoom = false; ctl.enablePan = false }
     const draw = () => renderer.render(scene, cam)
     ctl.addEventListener('change', draw)
@@ -73,6 +82,19 @@ export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey }: 
       cam.position.copy(s.center).add(new THREE.Vector3(...d).normalize().multiplyScalar(dist))
       ctl.update(); draw()
     }
+    /** 커서에서 7픽셀 안쪽의, 가려지지 않은 모서리 */
+    const edgeAt = (m: MeshData, x: number, y: number, w: number, h: number, wall: number) => {
+      let best = 7, mid: number[] | null = null
+      const v = new THREE.Vector3()
+      const px = (i: number) => { v.set(m.edges[i * 3], m.edges[i * 3 + 1], m.edges[i * 3 + 2]); const far = v.distanceTo(cam.position); v.project(cam); return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h, far] }
+      for (const g of m.edgeGroups) for (let i = g.start; i < g.start + g.count; i += 2) {
+        const a = px(i), b = px(i + 1), dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy
+        const t = L2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L2)) : 0
+        const gap = Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y), far = a[2] + (b[2] - a[2]) * t
+        if (gap < best && far < wall * 1.02) { best = gap; mid = g.mid }
+      }
+      return mid
+    }
     let down = [0, 0]
     const onDown = (e: PointerEvent) => { down = [e.clientX, e.clientY] }
     const onUp = (e: PointerEvent) => {
@@ -83,6 +105,8 @@ export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey }: 
       ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), cam)
       const solid = body.children.find((o) => (o as THREE.Mesh).isMesh)
       const hit = solid && ray.intersectObject(solid, false)[0]
+      const eg = latest.current.onEdge && m && edgeAt(m, e.clientX - r.left, e.clientY - r.top, r.width, r.height, hit ? hit.distance : Infinity)
+      if (eg) return latest.current.onEdge!(eg)
       if (!hit || !m) return cb(null)
       const g = m.faceGroups.find((q) => hit.faceIndex! * 3 >= q.start && hit.faceIndex! * 3 < q.start + q.count)!
       const n = hit.face!.normal
@@ -99,7 +123,7 @@ export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey }: 
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
-    S.current = { body, over, sk, hl, draw, view }
+    S.current = { body, over, sk, hl, el2, gr, draw, view }
     return () => { ro.disconnect(); ctl.dispose(); wipe(scene); renderer.dispose(); renderer.domElement.remove(); S.current = null }
   }, [mini])
 
@@ -135,9 +159,7 @@ export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey }: 
       if (f.type !== 'sketch') continue
       const p: number[] = []
       for (const e of f.entities) {
-        const o: [number, number][] = e.kind === 'rect' ? [[e.x, e.y], [e.x + e.w, e.y], [e.x + e.w, e.y + e.h], [e.x, e.y + e.h], [e.x, e.y]]
-          : e.kind === 'circle' ? Array.from({ length: 65 }, (_, i) => [e.cx + e.d / 2 * Math.cos(i / 32 * Math.PI), e.cy + e.d / 2 * Math.sin(i / 32 * Math.PI)])
-          : e.closed ? [...e.pts, e.pts[0]] : e.pts
+        const q = outline(e), o = e.kind === 'line' && !e.closed ? q : [...q, q[0]]
         for (let i = 1; i < o.length; i++) p.push(...to3(f.plane, f.offset + 0.05 * f.dir, ...o[i - 1]), ...to3(f.plane, f.offset + 0.05 * f.dir, ...o[i]))
       }
       if (p.length) sk.add(lines(p, 0x1f5fa8))
@@ -156,10 +178,43 @@ export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey }: 
     draw()
   }, [picked, mesh])
 
+  useEffect(() => {
+    const { el2, draw } = S.current
+    wipe(el2)
+    const p: number[] = []
+    for (const mid of edges ?? []) {
+      const g = mesh?.edgeGroups.find((q) => Math.hypot(...q.mid.map((v, i) => v - mid[i])) < 0.02)
+      if (g && mesh) p.push(...mesh.edges.slice(g.start * 3, (g.start + g.count) * 3))
+    }
+    if (p.length) for (const k of [0, 1, 2]) { // 선 굵기를 못 바꾸므로 살짝 겹쳐 굵게 보이게 합니다
+      const l = lines(p, 0xe07b00); l.renderOrder = 5; (l.material as THREE.Material).depthTest = false
+      l.position.setComponent(k, 0.12); el2.add(l)
+    }
+    draw()
+  }, [edges, mesh])
+
+  useEffect(() => {
+    const { gr, draw } = S.current
+    wipe(gr)
+    if (!grow || matchMedia('(prefers-reduced-motion: reduce)').matches) return draw()
+    gr.add(new THREE.Mesh(geo(grow.mesh), new THREE.MeshBasicMaterial({ color: grow.cut ? 0xc8402f : 0x1f6fd0, transparent: true, opacity: 0.45, depthWrite: false })), lines(grow.mesh.edges, grow.cut ? 0xb3392a : 0x1f5fa8))
+    let raf = 0
+    const t0 = performance.now()
+    const tick = (t: number) => {
+      const k = Math.min(1, Math.max(0, (t - t0) / 900)), s = Math.max(0.001, 1 - (1 - k) ** 3)
+      gr.scale.set(1, 1, 1); gr.position.set(0, 0, 0)
+      if (!grow.spin) { gr.scale.setComponent(grow.axis, s); gr.position.setComponent(grow.axis, (1 - s) * grow.at) }
+      if (t - t0 > 1200) { wipe(gr); return draw() }
+      draw(); raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => { cancelAnimationFrame(raf); if (S.current) wipe(gr) }
+  }, [grow])
+
   return (
     <div className="viewer" ref={host}>
       {!mini && <div className="views">
-        {([['입체', [0.62, -1, 0.72]], ['위', [0, -0.001, 1]], ['정면', [0, -1, 0]], ['우측', [1, 0, 0]]] as const).map(([t, d]) =>
+        {([['입체', [0.62, -1, 0.72]], ['정면', [0, -1, 0]], ['뒤', [0, 1, 0]], ['위', [0, -0.001, 1]], ['아래', [0, -0.001, -1]], ['좌측', [-1, 0, 0]], ['우측', [1, 0, 0]]] as const).map(([t, d]) =>
           <button key={t} onClick={() => S.current.view(d)}>{t}</button>)}
       </div>}
     </div>
