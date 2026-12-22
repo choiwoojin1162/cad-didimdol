@@ -12,11 +12,12 @@ type Props = {
   onAdd: (e: Entity, replaces?: string) => void
   onChange: (e: Entity) => void
   onStuck: () => void
+  onIdleEsc: () => void
 }
 const uid = () => Math.random().toString(36).slice(2, 8)
 const r2 = (n: number) => Math.round(n * 100) / 100
 
-export function Sketcher({ sketch, mesh, tool, snap, selected, onSelect, onAdd, onChange, onStuck }: Props) {
+export function Sketcher({ sketch, mesh, tool, snap, selected, onSelect, onAdd, onChange, onStuck, onIdleEsc }: Props) {
   const svg = useRef<SVGSVGElement>(null)
   const [size, setSize] = useState({ w: 800, h: 600 })
   const [view, setView] = useState({ x: 20, y: 15, k: 6 }) // 화면 중심(mm)과 mm당 픽셀
@@ -121,7 +122,7 @@ export function Sketcher({ sketch, mesh, tool, snap, selected, onSelect, onAdd, 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).matches('input,select,textarea') || e.ctrlKey || e.metaKey) return
-      if (!draft) return
+      if (!draft) { if (e.key === 'Escape') onIdleEsc(); return }
       if (e.key === 'Escape') { e.preventDefault(); if (typed) setTyped(''); else if (draft.tool === 'line') endLine(draft, false); else setDraft(null); return }
       if (/^[0-9.,]$/.test(e.key)) { e.preventDefault(); setTyped((t) => t + e.key); return }
       if (e.key === 'Backspace') { e.preventDefault(); if (typed) setTyped((t) => t.slice(0, -1)); else setDraft(draft.pts.length > 1 ? { ...draft, pts: draft.pts.slice(0, -1), typed: draft.typed.filter((i) => i < draft.pts.length - 2), resume: draft.resume && draft.pts.length > draft.resume.pts.length ? draft.resume : undefined } : null); return }

@@ -31,8 +31,8 @@ export const TASKS: Task[] = [
     dims: ['가로 60', '세로 40', '높이 20'],
     answer: [sk('s1', 'XY', 0, [rect(0, 0, 60, 40)]), ext('e1', 's1', 20)],
     steps: [
-      { text: '바닥에 그림판을 놓습니다. [스케치]를 누르고 윗면(XY)을 고르세요.', inventor: '2D 스케치 시작', need: { sketch: 'XY' }, button: 'sketch' },
-      { text: '[사각형]으로 두 모서리를 클릭한 뒤, 오른쪽에서 가로 60, 세로 40을 입력하세요. 선이 보라색에서 검은색으로 바뀌면 확정된 것입니다.', inventor: '직사각형 · 치수', need: { draw: 'rect', count: 1 }, button: 'rect' },
+      { text: '바닥에 그림판을 놓습니다. [2D 스케치]를 누르고 윗면(XY)을 고르세요.', inventor: '2D 스케치 시작', need: { sketch: 'XY' }, button: 'sketch' },
+      { text: '[직사각형]으로 두 모서리를 클릭한 뒤, 왼쪽 특성 창에서 가로 60, 세로 40을 입력하세요. 선이 보라색에서 검은색으로 바뀌면 확정된 것입니다.', inventor: '직사각형 · 치수', need: { draw: 'rect', count: 1 }, button: 'rect' },
       { text: '[스케치 마무리] 후 [돌출]을 누르고 거리 20을 입력하세요. 스케치는 두께가 없는 그림이라, 돌출로 두께를 줘야 덩어리가 됩니다.', inventor: '스케치 마무리 · 돌출', need: { feature: 'extrude', op: 'add', count: 1 }, button: 'extrude' },
       { text: '[채점]을 눌러 확인하세요.', inventor: '검사 · 측정', need: { submit: true }, button: 'submit' },
     ],
@@ -46,7 +46,7 @@ export const TASKS: Task[] = [
     steps: [
       { text: '윗면(XY) 스케치에 80 × 50 사각형을 그리세요.', inventor: '2D 스케치 · 직사각형', need: { draw: 'rect', count: 1 }, button: 'rect' },
       { text: '거리 10으로 돌출하세요.', inventor: '돌출', need: { feature: 'extrude', op: 'add', count: 1 }, button: 'extrude' },
-      { text: '3D 화면에서 판의 윗면을 클릭해 고른 뒤 [스케치]를 누르세요.', inventor: '면에 새 스케치', need: { sketch: 'face' }, button: 'sketch' },
+      { text: '3D 화면에서 판의 윗면을 클릭해 고른 뒤 [2D 스케치]를 누르세요.', inventor: '면에 새 스케치', need: { sketch: 'face' }, button: 'sketch' },
       { text: '[원]을 그리고 지름 16, 중심을 판 한가운데로 맞추세요.', inventor: '원 · 치수', need: { draw: 'circle', count: 1 }, button: 'circle' },
       { text: '[잘라내기]에서 [관통]을 고르세요.', inventor: '돌출 → 잘라내기 · 전체 관통', need: { feature: 'extrude', op: 'cut', count: 1 }, button: 'cut' },
       { text: '[채점]을 눌러 확인하세요.', inventor: '검사 · 측정', need: { submit: true }, button: 'submit' },
@@ -59,8 +59,8 @@ export const TASKS: Task[] = [
     dims: ['전체 가로 60', '전체 높이 40', '두께 10', '폭(깊이) 30'],
     answer: [sk('s1', 'XZ', 0, [line([0, 0], [60, 0], [60, 10], [10, 10], [10, 40], [0, 40])]), ext('e1', 's1', 30)],
     steps: [
-      { text: '[스케치]에서 이번에는 정면(XZ)을 고르세요. ㄴ자가 보이는 방향입니다.', inventor: '2D 스케치 · XZ 평면', need: { sketch: 'XZ' }, button: 'sketch' },
-      { text: '[선]으로 ㄴ자를 한 바퀴 돌고 시작점을 다시 클릭해 닫으세요. 원점에서 시작하고, 오른쪽에서 치수를 넣어 모두 검은색으로 만드세요.', inventor: '선 · 닫힌 프로파일', need: { draw: 'line', count: 1 }, button: 'line' },
+      { text: '[2D 스케치]에서 이번에는 정면(XZ)을 고르세요. ㄴ자가 보이는 방향입니다.', inventor: '2D 스케치 · XZ 평면', need: { sketch: 'XZ' }, button: 'sketch' },
+      { text: '[선]으로 ㄴ자를 한 바퀴 돌고 시작점을 다시 클릭해 닫으세요. 원점에서 시작하고, 왼쪽 특성 창에서 치수를 넣어 모두 검은색으로 만드세요.', inventor: '선 · 닫힌 프로파일', need: { draw: 'line', count: 1 }, button: 'line' },
       { text: '거리 30으로 돌출하세요.', inventor: '돌출', need: { feature: 'extrude', op: 'add', count: 1 }, button: 'extrude' },
       { text: '[채점]을 눌러 확인하세요.', inventor: '검사 · 측정', need: { submit: true }, button: 'submit' },
     ],
@@ -123,7 +123,7 @@ export const TASKS: Task[] = [
     steps: [
       { text: '100 × 40 사각형을 10만큼 돌출하세요.', inventor: '스케치 · 돌출', need: { feature: 'extrude', op: 'add', count: 1 }, button: 'extrude' },
       { text: '윗면 (20, 20)에 지름 20 원을 그려 15만큼 돌출하세요.', inventor: '돌출', need: { feature: 'extrude', op: 'add', count: 2 }, button: 'extrude' },
-      { text: '[대칭]을 누르세요. 기준선은 판의 한가운데인 50입니다.', inventor: '미러', need: { made: 'mirror' }, button: 'mirror' }, SUBMIT,
+      { text: '[미러]을 누르세요. 기준선은 판의 한가운데인 50입니다.', inventor: '미러', need: { made: 'mirror' }, button: 'mirror' }, SUBMIT,
     ],
     hints: ['대칭 기준선은 거울이 서 있는 위치입니다.', '판이 0에서 시작해 100에서 끝나면 한가운데는 50입니다.'],
   },
@@ -133,7 +133,7 @@ export const TASKS: Task[] = [
     dims: ['맞변 거리 24인 육각형', '두께 12', '가운데 구멍 지름 14'],
     answer: [sk('s1', 'XY', 0, [{ id: 'n', kind: 'poly', cx: 0, cy: 0, s: 24, n: 6 }, circ(0, 0, 14)]), ext('e1', 's1', 12)],
     steps: [
-      { text: '[다각형]을 원점에 그리고 변 6개, 맞변 거리 24를 입력하세요.', inventor: '폴리곤', need: { draw: 'poly', count: 1 }, button: 'poly' },
+      { text: '[폴리곤]을 원점에 그리고 변 6개, 맞변 거리 24를 입력하세요.', inventor: '폴리곤', need: { draw: 'poly', count: 1 }, button: 'poly' },
       { text: '같은 스케치에 지름 14 원을 원점에 그리세요.', inventor: '원', need: { draw: 'circle', count: 1 }, button: 'circle' },
       { text: '12만큼 돌출하세요.', inventor: '돌출', need: { feature: 'extrude', op: 'add', count: 1 }, button: 'extrude' }, SUBMIT,
     ],

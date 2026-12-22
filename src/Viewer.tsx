@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Doc, MeshData, PlaneName } from './types.ts'
 import { FRAMES, to3 } from './frames.ts'
 import { outline } from './geom.ts'
+import { syncNav, ViewNav } from './ViewNav.tsx'
 
 export type PickedFace = { plane: PlaneName; offset: number; dir: 1 | -1; faceId: number }
 export type Grow = { mesh: MeshData; axis: 0 | 1 | 2; at: number; cut: boolean; spin?: boolean }
@@ -33,7 +34,7 @@ const wipe = (g: THREE.Object3D) => {
 
 export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey, edges, onEdge, grow }: Props) {
   const host = useRef<HTMLDivElement>(null)
-  const S = useRef<any>(null)
+  const S = useRef<any>(null), nav = useRef<HTMLDivElement>(null)
   const latest = useRef({ mesh, onPick, onEdge })
   latest.current = { mesh, onPick, onEdge }
 
@@ -65,7 +66,7 @@ export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey, ed
     const noScroll = (e: MouseEvent) => { if (e.button === 1) e.preventDefault() }
     renderer.domElement.addEventListener('mousedown', noScroll)
     if (mini) { ctl.enableZoom = false; ctl.enablePan = false }
-    const draw = () => renderer.render(scene, cam)
+    const draw = () => { renderer.render(scene, cam); syncNav(nav.current, cam) }
     ctl.addEventListener('change', draw)
     const ro = new ResizeObserver(() => {
       const { clientWidth: w, clientHeight: h } = el
@@ -213,10 +214,7 @@ export function Viewer({ mesh, ghost, sketches, picked, onPick, mini, fitKey, ed
 
   return (
     <div className="viewer" ref={host}>
-      {!mini && <div className="views">
-        {([['입체', [0.62, -1, 0.72]], ['정면', [0, -1, 0]], ['뒤', [0, 1, 0]], ['위', [0, -0.001, 1]], ['아래', [0, -0.001, -1]], ['좌측', [-1, 0, 0]], ['우측', [1, 0, 0]]] as const).map(([t, d]) =>
-          <button key={t} onClick={() => S.current.view(d)}>{t}</button>)}
-      </div>}
+      {!mini && <ViewNav nav={nav} onView={(d) => S.current.view(d)} />}
     </div>
   )
 }

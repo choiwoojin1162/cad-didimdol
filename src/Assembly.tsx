@@ -3,13 +3,16 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { cad } from './cad.ts'
 import type { MeshData } from './types.ts'
+import { syncNav, ViewNav } from './ViewNav.tsx'
+import { Group, Tabs, TitleBar, Tool } from './Ribbon.tsx'
+import { Icon } from './icons.tsx'
 import { misplaced, rims, solve, type AsmTask, type Insert, type Ref, type Rim } from './assembly.ts'
 
 const COLORS: Record<string, number> = { base: 0x8fa3b5, cover: 0xd9b25f, bolt: 0x6f7f8e, pin: 0xd08a5a }
 type Props = { task: AsmTask; picker: ReactNode; next?: ReactNode; onPass: () => void; record: (a: string, d?: unknown) => void; saved: Insert[]; save: (l: Insert[]) => void }
 
 export function Assembly({ task, picker, next, onPass, record, saved, save }: Props) {
-  const host = useRef<HTMLDivElement>(null), S = useRef<any>(null)
+  const host = useRef<HTMLDivElement>(null), S = useRef<any>(null), nav = useRef<HTMLDivElement>(null)
   const [data, setData] = useState<{ mesh: Record<string, MeshData>; rim: Record<string, Rim[]> } | null>(null)
   const [hist, setHist] = useState<{ past: Insert[][]; list: Insert[]; next: Insert[][] }>({ past: [], list: saved, next: [] })
   const [first, setFirst] = useState<Ref | null>(null)
@@ -81,7 +84,7 @@ export function Assembly({ task, picker, next, onPass, record, saved, save }: Pr
     const ctl = new OrbitControls(cam, renderer.domElement)
     ctl.enableDamping = false
     ctl.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }
-    const draw = () => renderer.render(scene, cam)
+    const draw = () => { renderer.render(scene, cam); syncNav(nav.current, cam) }
     ctl.addEventListener('change', draw)
     const view = (d: number[]) => {
       const s = new THREE.Box3(); Object.values(G).forEach((g) => s.expandByObject(g))
@@ -153,22 +156,28 @@ export function Assembly({ task, picker, next, onPass, record, saved, save }: Pr
     if (!m.length) onPass()
   }
   return <div className="app">
-    <header className="bar"><strong>CAD 디딤돌</strong>
-      <div className="tools"><button className="active">삽입 (원형 모서리 맞추기)</button><span className="sep" /><button className="primary" data-testid="submit" onClick={submit}>채점</button></div>
-      <div className="tools end"><button data-testid="undo" disabled={!hist.past.length} onClick={() => travel(true)}>실행 취소</button><button disabled={!hist.next.length} onClick={() => travel(false)}>다시 실행</button></div></header>
-    <aside className="left">{picker}<p className="goal">{task.goal}</p><ul className="dims">{task.dims.map((d) => <li key={d}>{d}</li>)}</ul>
-      <ol className="steps plain">{task.steps.map((s) => <li key={s}>{s}</li>)}</ol>
-      {hints > 0 && <ul className="hints">{task.hints.slice(0, hints).map((h) => <li key={h}>{h}</li>)}</ul>}
-      {hints < task.hints.length && <button className="link" onClick={() => { setHints(hints + 1); record('hint', hints + 1) }}>힌트 보기 ({hints}/{task.hints.length})</button>}
-      <h2>맞춘 순서</h2>{!list.length && <p className="empty">맞춘 부품이 여기에 쌓입니다.</p>}
-      <ol className="tree">{list.map((c) => <li key={c.id} className="mate"><span>{name(c.move.part)} → {name(c.to.part)}</span><button className="link" onClick={() => { change(list.filter((q) => q.id !== c.id)); record('asm.delete') }}>지우기</button></li>)}</ol></aside>
-    <main><div className="viewer" ref={host}><div className="views">{([['입체', [0.5, -1, 0.75]], ['정면', [0, -1, 0]], ['위', [0, -0.001, 1]], ['아래에서', [0.5, -1, -0.75]], ['우측', [1, 0, 0]]] as const).map(([t, d]) => <button key={t} onClick={() => S.current?.view([...d])}>{t}</button>)}</div></div>
+    <header className="bar">
+      <TitleBar title={task.title} undo={hist.past.length ? () => travel(true) : undefined} redo={hist.next.length ? () => travel(false) : undefined}>
+        <button disabled={!list.length} onClick={() => { change([]); record('reset') }}>처음부터 다시</button></TitleBar>
+      <Tabs tabs={[{ text: '조립', active: true }]} />
+      <div className="ribbon" role="toolbar" aria-label="조립 도구">
+        <Group name="관계"><Tool id="insert" text="삽입" desc="둥근 모서리 두 개를 차례로 골라 중심축을 맞추고 면을 붙입니다. 볼트와 핀에 씁니다." active on={() => setFirst(null)} /></Group>
+        <Group name="검사"><Tool id="submit" text="채점" desc="모든 부품이 제자리에 있는지 확인합니다." on={submit} /></Group></div></header>
+    <aside className="left"><section className="browser full"><h2>모형</h2>
+      <div className="node root"><Icon n="part" s={18} />{task.title.replace(/^\d+\. /, '')}</div>
+      <ul className="parts">{task.parts.map((p) => { const mine = list.filter((c) => c.move.part === p.id)
+        return <li key={p.id}><div className="node"><i style={{ background: `#${(COLORS[p.type] ?? 0x8fb0cf).toString(16)}` }} />{p.name}<small>{p.fixed ? '고정' : mine.length ? '맞춤' : '떠 있음'}</small></div>
+          {mine.map((c) => <div key={c.id} className="node mate"><Icon n="insert" s={16} />삽입: {name(c.to.part)}<button className="link" onClick={() => { change(list.filter((q) => q.id !== c.id)); record('asm.delete') }}>지우기</button></div>)}</li> })}</ul></section></aside>
+    <main><div className="viewer" ref={host}><ViewNav nav={nav} onView={(d) => S.current?.view(d)} /></div>
       <p className="tip">{!data ? '부품을 불러오는 중' : first ? `${name(first.part)}을(를) 골랐습니다. 맞출 상대의 둥근 모서리를 클릭하세요 · Esc로 취소` : '움직일 부품의 둥근 모서리를 클릭하세요'}</p>
       {note && <div className="note" role="status">{note}<button className="link" onClick={() => setNote('')}>닫기</button></div>}
       {result && <div className={`result ${result.length ? 'fail' : 'pass'}`} role="status" data-testid="result"><b>{result.length ? '아직 다릅니다' : '통과했습니다'}</b>
         <p>{result.length ? `제자리에 없는 부품: ${result.join(', ')}` : '모든 부품이 제자리에 맞습니다.'}</p><div>{!result.length && next}<button className="link" onClick={() => setResult(null)}>닫기</button></div></div>}</main>
-    <aside className="right"><h2>부품</h2>{task.parts.map((p) => <p key={p.id} className="partrow"><i style={{ background: `#${(COLORS[p.type] ?? 0x8fb0cf).toString(16)}` }} />{p.name}<small>{p.fixed ? '고정' : list.some((c) => c.move.part === p.id) ? '맞춤' : '떠 있음'}</small></p>)}
+    <aside className="right"><h2>과제</h2>{picker}<p className="goal">{task.goal}</p><ul className="dims">{task.dims.map((d) => <li key={d}>{d}</li>)}</ul>
+      <ol className="steps plain">{task.steps.map((s) => <li key={s}>{s}</li>)}</ol>
+      {hints > 0 && <ul className="hints">{task.hints.slice(0, hints).map((h) => <li key={h}>{h}</li>)}</ul>}
+      {hints < task.hints.length && <button className="link" onClick={() => { setHints(hints + 1); record('hint', hints + 1) }}>힌트 보기 ({hints}/{task.hints.length})</button>}
       <p className="sub">Inventor에서는 이 작업을 조립 파일(.iam)의 [구속조건 → 삽입]으로 합니다.</p></aside>
-    <footer><button className="link" disabled={!list.length} onClick={() => { change([]); record('reset') }}>처음부터 다시</button><span>휠 누르고 끌기: 화면 이동 · 왼쪽 버튼 끌기: 회전 · 휠: 확대</span></footer>
+    <footer><span>휠 누르고 끌기: 화면 이동 · 왼쪽 버튼 끌기: 회전 · 휠: 확대</span></footer>
   </div>
 }
