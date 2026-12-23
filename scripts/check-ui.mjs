@@ -52,7 +52,7 @@ await T('finish').click(); await T('cut').click(); r = await grade(); ok('구멍
 await p.locator('.tree button', { hasText: '스케치2' }).click(); await T('edit').click(); await num('중심 X', 40); await T('finish').click(); ok('위치를 고치면 합격', (await grade()).includes('통과')); await shot('08-plate')
 // 3. 브래킷: 선, 열린 채로 두었다가 이어서 닫기
 await task('bracket'); await T('sketch').click(); await T('plane-XZ').click(); await T('line').click()
-for (const q of [[0, 0], [60, 0], [60, 10], [10, 10]]) await click(...q); await p.keyboard.press('Escape'); await p.waitForTimeout(100); ok('Esc로 끝낸 선이 남아 있음', (await p.locator('.sketcher .ent').count()) === 1); ok('열린 선 경고', (await p.locator('.props').innerText()).includes('닫혀 있지')); await shot('09-open')
+for (const q of [[0, 0], [60, 0], [60, 10], [10, 10]]) await click(...q); await p.keyboard.press('Escape'); await p.waitForTimeout(100); ok('Esc로 끝낸 선이 남아 있음', (await p.locator('.sketcher .ent').count()) === 3); ok('열린 선 경고', (await p.locator('.props').innerText()).includes('선 (열림)')); await shot('09-open')
 for (const q of [[10, 10], [10, 40], [0, 40], [0, 0]]) await click(...q); ok('이어 그려 닫기', (await p.locator('.props').innerText()).includes('선 (닫힘)'))
 await T('finish').click(); await T('extrude').click(); await num('거리', 30); ok('브래킷 합격', (await grade()).includes('통과')); await shot('10-bracket')
 }
@@ -100,7 +100,7 @@ await num('크기', 50); await settle(); ok('너무 큰 모따기 안내', (awai
 await task('nut'); await T('sketch').click(); await T('plane-XY').click(); await T('poly').click(); await click(0, 0); await p.keyboard.type('24'); await p.keyboard.press('Enter'); await T('circle').click(); await click(0, 0); await p.keyboard.type('14'); await p.keyboard.press('Enter'); await shot('25-nut')
 ok('원점 + 숫자 입력이면 바로 완전 확정', (await T('defined').innerText()).includes('모든 치수가 확정')); await T('finish').click(); await T('extrude').click(); await num('거리', 12); ok('너트 합격', (await grade()).includes('통과'))
 await task('pillow'); await T('drawing').click(); await p.locator('.sheet svg').waitFor(); await shot('26-drawing'); await p.getByText('도면 닫기').click()
-await p.locator('.task').selectOption('free'); await T('sketch').click(); await T('plane-XY').click(); await T('slot').click(); await click(0, 0); await click(20, 0); await shot('27-slot'); await T('finish').click(); await T('extrude').click(); await settle(); ok('슬롯 돌출', (await p.locator('.tree .bad').count()) === 0)
+await p.locator('.task').selectOption('free'); await T('sketch').click(); await T('plane-XY').click(); await T('slot').click(); await click(0, 0); await click(20, 0); await click(20, 5); await shot('27-slot'); await T('finish').click(); await T('extrude').click(); await settle(); ok('슬롯 돌출', (await p.locator('.tree .bad').count()) === 0)
 }
 const pickRim = async (part, side, near) => { // 화면에서 실제로 보이는 지점을 찾아 클릭
   const q = await p.evaluate(([id, z, n]) => { const A = window.__asm, L = A.rim[id].map((r, i) => ({ r, i })).filter((o) => Math.sign(o.r.normal[2]) === z).sort((a, b) => Math.hypot(a.r.center[0] - n[0], a.r.center[1] - n[1], a.r.center[2] - n[2]) - Math.hypot(b.r.center[0] - n[0], b.r.center[1] - n[1], b.r.center[2] - n[2])); const i = L[0].i
@@ -179,7 +179,7 @@ await settle(); const alive = await p.locator('main canvas').first().evaluate((c
 }
 if (part === 11) {
 await open('block', answer('block')); await top(); await p.waitForTimeout(150); await T('hole').click(); await settle(); ok('면을 찍고 구멍', (await p.locator('.tree').innerText()).includes('구멍') && !(await p.locator('.tree .bad').count())); await shot('41-hole')
-await p.getByText('내 부품에 보관').click(); ok('내 부품에 보관', (await p.locator('.note').innerText()).includes('16. 내 부품 조립'))
+await p.getByText('내 부품에 보관').click(); ok('내 부품에 보관', (await p.locator('.note').innerText()).includes('19. 내 부품 조립'))
 await open('block', answer('block')); await top(); await p.waitForTimeout(150); await T('shell').click(); await settle(); ok('윗면을 연 쉘', !(await p.locator('.tree .bad').count())); await p.getByLabel('보기 방향').selectOption('입체'); await shot('42-shell')
 await p.locator('.task').selectOption('asm-free'); await p.waitForFunction(() => window.__asm); await shot('43-free-empty')
 for (const id of ['clash', 'asmstep']) { await T(id).click(); ok(`부품 없이 ${id}: 안내`, (await p.locator('.note').innerText()).length > 5) }
@@ -189,7 +189,7 @@ const ids = await p.evaluate(() => window.__asm.parts.map((q) => q.id))
 const face = async (k, n) => { const q = await p.evaluate(([id, n]) => { const A = window.__asm, i = A.shape[id].flats.findIndex((f) => f.normal.every((v, a) => Math.abs(v - n[a]) < 0.01)); return A.facePt(id, i).find((s) => { const f = A.find(...s); return f && f.part === id && f.face === i }) ?? null }, [ids[k], n]); if (q) await p.mouse.click(...q); return !!q }
 const mated = async (a, na, va, b2, nb, vb) => { await vw(va); const x = await face(a, na); await vw(vb); const y = await face(b2, nb); await p.waitForTimeout(650); return x && y }
 await T('mate').click(); ok('메이트: 판 밑면을 내 부품 윗면에', await mated(1, [0, 0, -1], '아래에서', 0, [0, 0, 1], '위') && (await p.locator('.parts .mate').count()) === 1, await p.locator('.note').allInnerTexts().then(String)); await T('flush').click(); ok('플러시로 옆면과 앞면을 나란히', await mated(1, [1, 0, 0], '우측', 0, [1, 0, 0], '우측') && await mated(1, [0, -1, 0], '정면', 0, [0, -1, 0], '정면') && (await p.locator('.parts .mate').count()) === 3, String(await p.locator('.note').allInnerTexts())); await vw('입체'); await shot('45-mate')
-await T('insert').click(); const hole = await p.evaluate((id) => window.__asm.rim[id].filter((r) => r.normal[2] > 0.9)[0].center, ids[1]), head = await p.evaluate((id) => window.__asm.rim[id].filter((r) => r.normal[2] < -0.9).sort((a, b) => b.center[2] - a.center[2])[0].center, ids[2])
+await T('insert').click(); const hole = await p.evaluate((id) => window.__asm.rim[id].filter((r) => r.normal[2] > 0.9).sort((a, b) => b.center[0] - a.center[0])[0].center, ids[1]), head = await p.evaluate((id) => window.__asm.rim[id].filter((r) => r.normal[2] < -0.9).sort((a, b) => b.center[2] - a.center[2])[0].center, ids[2])
 await vw('아래에서'); const h1 = await pickRim(ids[2], -1, head); await vw('위'); const h2 = await pickRim(ids[1], 1, hole); await p.waitForTimeout(650); ok('삽입: 볼트를 판 구멍에', h1 && h2 && (await p.locator('.parts .mate').count()) === 4); await vw('입체'); await shot('46-free-asm')
 await T('clash').click(); await p.waitForFunction(() => /간섭|파고든/.test(document.querySelector('.note')?.textContent ?? '')); ok('간섭 검사: 구멍 없는 곳에 박힌 볼트를 찾아냄', (await p.locator('.note').innerText()).includes('볼트'), await p.locator('.note').innerText())
 const [dl] = await Promise.all([p.waitForEvent('download'), T('asmstep').click()]); ok('조립품 STEP 저장', readFileSync(await dl.path(), 'utf8').startsWith('ISO-10303-21'))

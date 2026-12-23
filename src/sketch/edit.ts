@@ -1,7 +1,7 @@
 // 스케치를 그리고 고치는 동작. 화면과 떨어져 있어 Node에서 바로 시험합니다.
 import type { Pt } from '../types.ts'
 import { isDim, look, merge, polygon, ptsOf, remove, slot, uid, type Con, type Curve, type Geo, type GeoType, type Src } from './geo.ts'
-import { addCon, drag, implied, measure, quiet, setValue, type Added } from './solve.ts'
+import { addCon, diagnose, drag, implied, measure, quiet, setValue, type Added } from './solve.ts'
 import { closest, cuts, pointAt, stroke } from './regions.ts'
 
 const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]], add = (a: Pt, b: Pt, k = 1): Pt => [a[0] + b[0] * k, a[1] + b[1] * k]
@@ -13,6 +13,8 @@ export type Hit = { p: Pt; id?: string; cons?: [GeoType, string][]; /** 몸체�
 export type BodyPt = { p: Pt; src?: Src }
 
 /** 도형을 그리는 붓. g를 조금씩 바꿔 갑니다. */
+/** 원점에 붙어 있는 선이나 호의 끝점 */
+export const atOrigin = (g: Geo) => g.con.find((k) => k.type === 'co' && k.refs.includes('O') && g.cur.some((c) => !c.aux && c.kind !== 'circle' && [c.a, c.b].some((p) => p !== 'O' && k.refs.includes(p))))?.refs.find((p) => p !== 'O')
 export class Pen {
   g: Geo
   constructor(g: Geo) { this.g = g }
@@ -33,6 +35,8 @@ export class Pen {
     if (h.body) return this.body({ p: h.p, src: h.body.src })
     const id = this.dot(h.p); this.bind(id, h); return id
   }
+  /** 선의 끝점. 원점에 이미 다른 선의 끝이 붙어 있으면 그 점을 같이 써서 이어진 선이 되게 합니다 */
+  tip(h: Hit) { return (h.id === 'O' && atOrigin(this.g)) || this.at(h) }
   line(a: string, b: string, more: Partial<Curve> = {}) { const id = uid(); this.g = { ...this.g, cur: [...this.g.cur, { id, kind: 'line', a, b, ...more } as Curve] }; return id }
   circle(c: string, r: number, more: Partial<Curve> = {}) { const id = uid(); this.g = { ...this.g, cur: [...this.g.cur, { id, kind: 'circle', c, r, ...more } as Curve] }; return id }
   arc(c: string, a: string, b: string, more: Partial<Curve> = {}) { const id = uid(); this.g = { ...this.g, cur: [...this.g.cur, { id, kind: 'arc', c, a, b, ...more } as Curve] }; return id }
@@ -112,7 +116,7 @@ export function tangentCentre(s: Pt, d: Pt, e: Pt): { c: Pt; ccw: boolean } | nu
 /** 이어 그리기의 한 마디: 직선이나 접선 호 */
 export function segment(g: Geo, from: Hit, to: Hit, o: { prev?: string; arc?: boolean; typed?: number[] } = {}): { g: Geo; a: string; b: string; id: string } | null {
   if (len(sub(to.p, from.p)) < 1e-6) return null
-  const n = new Pen(g), a = n.at(from), b = n.at(to)
+  const n = new Pen(g), a = n.tip(from), b = n.tip(to)
   if (a === b) return null
   if (o.arc && o.prev) {
     const t = tangentCentre(from.p, outward(g, o.prev, a), to.p)
@@ -394,6 +398,9 @@ export function items(g: Geo): Item[] {
   if (ask.length) { const known = new Map(ask.map((k, i) => [k.id, i])), yes = implied(g, ask); for (const it of out) for (const f of it.fields) if (f.con && known.has(f.con.id)) { if (yes[known.get(f.con.id)!]) f.state = 'ref' } }
   return out
 }
+const memo = new WeakMap<Geo, { state: ReturnType<typeof diagnose>; items: Item[] }>()
+/** 스케치의 확정 상태와 도형 목록 (같은 스케치면 다시 계산하지 않습니다) */
+export function info(g: Geo) { let m = memo.get(g); if (!m) memo.set(g, (m = { state: diagnose(g), items: items(g) })); return m }
 /** 다각형의 변의 수를 바꿉니다. 중심과 맞변 거리는 그대로입니다. */
 export function reSide(g: Geo, it: Item, n: number): Geo {
   const L = look(g), inn = g.cur.filter((c) => it.ids.includes(c.id) && c.kind === 'circle').sort((a, b) => L.r(a) - L.r(b))[0] as Curve & { kind: 'circle' }, keep = g.con.find((k) => k.type === 'dia' && k.refs[0] === inn.id)

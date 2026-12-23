@@ -1,17 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { BuildResult, Doc, EdgeFeature, Entity, ExtrudeFeature, Feature, GradeResult, MeshData, MirrorFeature, PatternFeature, PlaneName, RevolveFeature, SketchFeature, Views } from './types.ts'
+import type { BuildResult, Doc, EdgeFeature, ExtrudeFeature, FaceRef, Feature, GradeResult, MeshData, MirrorFeature, PatternFeature, PlaneName, RevolveFeature, SketchFeature, Views } from './types.ts'
 import { TASKS, type Step } from './tasks.ts'
 import { cad } from './cad.ts'
 import { ERRORS, gradeLines } from './messages.ts'
-import { FRAMES } from './frames.ts'
-import { Viewer, type Grow, type PickedFace } from './Viewer.tsx'
+import { FRAMES, to3 } from './frames.ts'
+import { active, ends, family, insert, linkOf, MATERIALS, move, nameDims, names, needs, normalize, resolve, setDimText } from './doc.ts'
+import { Viewer, type Grow, type Handle, type PickedFace, type PlaneView } from './Viewer.tsx'
 import { Assembly } from './Assembly.tsx'
 import { ASM, STANDARD } from './assembly.ts'
 import { DrawingSheet } from './Drawing.tsx'
-import { Choice, Group, Section, Stack, Tabs, TitleBar, Tool, type ToolProps } from './Ribbon.tsx'
+import { Group, Stack, Tabs, TitleBar, Tool, type ToolProps } from './Ribbon.tsx'
 import { Icon, iconOf } from './icons.tsx'
-import { dimState, dimValue, freeCount, hvOf, release, setDim } from './dims.ts'
-import { Sketcher, type Tool as DrawTool } from './Sketcher.tsx'
+import { applyCon, Sketcher, TIPS, type GeoNote, type Tool as DrawTool } from './Sketcher.tsx'
+import { SketchPanel } from './SketchPanel.tsx'
+import { Panel } from './Panel.tsx'
+import { Help, Params } from './Params.tsx'
+import { Menu, type MenuItem } from './Fields.tsx'
+import { measure3, type Pick3 } from './measure.ts'
+import { CON, info } from './sketch/edit.ts'
+import { empty, look, remove, type Geo, type GeoType } from './sketch/geo.ts'
+import { regions } from './sketch/regions.ts'
 
 const uid = () => Math.random().toString(36).slice(2, 8)
 const load = <T,>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k)!) ?? d } catch { return d } }
@@ -21,36 +29,23 @@ const download = (b: Blob, name: string) => {
   a.href = URL.createObjectURL(b); a.download = name; a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
 }
+const isSketch = (f: Feature | undefined | null): f is SketchFeature => f?.type === 'sketch'
+/** 예전에 저장한 것도, 과제가 처음 내주는 부품도 같은 문으로 들어옵니다 */
+const openDoc = (id: string): Doc => { const d = load<Doc | null>(`dd.doc.${id}`, null); try { return resolve(nameDims(normalize(d ?? TASKS.find((t) => t.id === id)?.start ?? []))).doc } catch { return [] } }
 type Log = { t: string; task: string; action: string; detail?: unknown }
 type Graded = { from: 'app' | 'step'; result: GradeResult } | null
+type Cut = { plane: PlaneName; at: number; flip: boolean }
 
 const stepDone = (s: Step, doc: Doc, pass: boolean) => {
-  const n = s.need, sks = doc.filter((f): f is SketchFeature => f.type === 'sketch')
+  const n = s.need, sks = doc.filter(isSketch)
   if ('submit' in n) return pass
+  if ('when' in n) return n.when(doc)
   if ('sketch' in n) return n.sketch === 'face' ? sks.length > 1 : sks.some((k) => n.sketch === 'any' || k.plane === n.sketch)
   if ('made' in n) return doc.some((f) => f.type === n.made)
-  if ('draw' in n) return sks.flatMap((k) => k.entities.map((e) => [k.id, e] as const)).filter(([id, e]) => e.kind === n.draw && (e.kind !== 'line' || e.closed)
+  if ('draw' in n) return sks.flatMap((k) => info(k.geo).items.map((it) => [k, it] as const)).filter(([k, it]) => it.kind === n.draw && it.closed
     // 치수까지 확정해야 다음 단계로 넘어갑니다. 이미 덩어리로 만들었다면 붙잡지 않습니다.
-    && (freeCount(e) === 0 || doc.some((f) => 'sketchId' in f && f.sketchId === id))).length >= n.count
+    && (![...it.pts, ...it.ids].some((i) => info(k.geo).state.loose.has(i)) || doc.some((f) => needs(f).includes(k.id)))).length >= n.count
   return doc.filter((f) => (f.type === 'extrude' || f.type === 'revolve') && f.type === n.feature && f.op === n.op).length >= n.count
-}
-
-type NumProps = { label: string; value: number; onChange: (n: number) => void; min?: number; focus?: boolean; id?: string; state?: 'fixed' | 'free' | 'ref'; onRelease?: () => void }
-function Num({ label, value, onChange, min, focus, id, state, onRelease }: NumProps) {
-  const [text, setText] = useState(String(value))
-  const ref = useRef<HTMLInputElement>(null)
-  useEffect(() => { if (Number(text) !== value) setText(String(value)) }, [value])
-  useEffect(() => { if (focus) ref.current?.select() }, [])
-  const n = Number(text), bad = text.trim() === '' || !Number.isFinite(n) || (min !== undefined && n <= min)
-  return <label className={`num ${state ?? ''}`}><span>{label}{state === 'fixed' && onRelease && <button type="button" className="link" title="이 치수를 풀어 다시 움직일 수 있게 합니다" onClick={(e) => { e.preventDefault(); onRelease() }}>풀기</button>}</span>
-    <input ref={ref} id={id} aria-label={label} inputMode="decimal" value={text} aria-invalid={bad} disabled={state === 'ref'} title={state === 'ref' ? '다른 치수로 이미 정해진 값입니다 (참조 치수)' : state === 'free' ? '아직 정해지지 않았습니다. 숫자를 넣거나 Enter를 누르면 확정됩니다' : undefined}
-      onChange={(e) => { setText(e.target.value); const v = Number(e.target.value); if (e.target.value.trim() !== '' && Number.isFinite(v) && (min === undefined || v > min)) onChange(v) }}
-      onKeyDown={(e) => { if (e.key === 'Enter') { if (!bad && state === 'free') onChange(n); e.currentTarget.blur() } }} onBlur={() => bad && setText(String(value))} /></label>
-}
-/** 치수 하나. 숫자를 넣으면 확정(검정), 풀면 다시 미정(보라)이 됩니다. */
-function Dim({ e, k, label, on, min, focus }: { e: Entity; k: string; label: string; on: (e: Entity, k: string) => void; min?: number; focus?: boolean }) {
-  return <Num id={`dim-${e.id}-${k}`} label={label} value={dimValue(e, k)} state={dimState(e, k)} min={min} focus={focus}
-    onChange={(v) => { const n = setDim(e, k, v); if (n) on(n, k) }} onRelease={() => on(release(e, k), `${k}-`)} />
 }
 
 export function App() {
@@ -58,16 +53,22 @@ export function App() {
   const [taskId, setTaskId] = useState(() => load('dd.task', 'block'))
   const task = TASKS.find((t) => t.id === taskId) ?? null
   const asm = ASM.find((t) => t.id === taskId) ?? null
-  const [hist, setHist] = useState<{ past: Doc[]; doc: Doc; next: Doc[] }>(() => ({ past: [], doc: load(`dd.doc.${load('dd.task', 'block')}`, []), next: [] }))
+  const [hist, setHist] = useState<{ past: Doc[]; doc: Doc; next: Doc[] }>(() => ({ past: [], doc: openDoc(taskId), next: [] }))
   const doc = hist.doc
   const [built, setBuilt] = useState<BuildResult>({ mesh: null, metrics: null, errors: [] })
   const [busy, setBusy] = useState(false)
   const [sketchId, setSketchId] = useState<string | null>(null)
-  const [choosing, setChoosing] = useState(false)
+  const [under, setUnder] = useState<{ id: string; mesh: MeshData | null } | null>(null)
+  const [choosing, setChoosing] = useState<false | 'sketch' | 'plane'>(false)
+  const [asking, setAsking] = useState<string | null>(null)
   const [tool, setTool] = useState<DrawTool>('select')
   const [snap, setSnap] = useState(5)
+  const [sides, setSides] = useState(6)
+  const [allMarks, setAllMarks] = useState(false)
+  const [arrows, setArrows] = useState(false)
+  const [warn, setWarn] = useState<string[]>([])
   const [selId, setSelId] = useState<string | null>(null)
-  const [entId, setEntId] = useState<string | null>(null)
+  const [ents, setEnts] = useState<string[]>([])
   const [picked, setPicked] = useState<PickedFace | null>(null)
   const [guide, setGuide] = useState(() => load('dd.guide', true))
   const [showGhost, setShowGhost] = useState(false)
@@ -81,6 +82,13 @@ export function App() {
   const [sheet, setSheet] = useState<Views | null>(null)
   const [more, setMore] = useState(() => load('dd.more', false))
   const [done, setDone] = useState<string[]>(() => load('dd.done', []))
+  const [meas, setMeas] = useState<Pick3[] | null>(null)
+  const [cut, setCut] = useState<Cut | null>(null)
+  const [cutMesh, setCutMesh] = useState<MeshData | null>(null)
+  const [com, setCom] = useState(false)
+  const [dialog, setDialog] = useState<'params' | 'help' | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
   const log = useRef<Log[]>(load('dd.log', []))
   const merge = useRef({ key: '', t: 0 })
   const fileRef = useRef<HTMLInputElement>(null)
@@ -92,7 +100,7 @@ export function App() {
 
   useEffect(() => { cad.ready().then(() => setReady(true), (e) => setReady(String(e))) }, [])
 
-  // 문서가 바뀌면 처음부터 다시 계산합니다 (파라메트릭 CAD의 원리)
+  // 문서가 바뀌면 바뀐 곳부터 다시 계산합니다 (파라메트릭 CAD의 원리)
   const ticket = useRef(0), running = useRef(false), pending = useRef<Doc | null>(null)
   // 끌거나 숫자를 치는 동안에는 가장 최근 것만 계산합니다. 중간 것까지 줄 세우면 화면이 밀립니다.
   const pump = useCallback(async () => {
@@ -123,11 +131,23 @@ export function App() {
   const errKey = built.errors.map((e) => e.code).join()
   useEffect(() => { if (errKey) record('error', built.errors) }, [errKey])
 
+  // 단면 보기: 미는 동안에는 가장 최근 위치만 계산합니다
+  const cutting = useRef(false), wantCut = useRef<[Doc, Cut] | null>(null)
+  useEffect(() => {
+    if (!cut || !built.mesh) { setCutMesh(null); return }
+    wantCut.current = [doc, cut]
+    if (cutting.current) return
+    cutting.current = true
+    ;(async () => { while (wantCut.current) { const [d, c] = wantCut.current; wantCut.current = null; const m = await cad.section(d, c.plane, c.at, c.flip).catch(() => null); if (!wantCut.current) setCutMesh(m) } cutting.current = false })()
+  }, [cut, built])
+  const cap = useMemo(() => (cut ? { plane: cut.plane, at: cut.at } : null), [cut?.plane, cut?.at])
+
   const commit = (next: Doc, key = '') => {
     const now = Date.now(), same = key !== '' && key === merge.current.key && now - merge.current.t < 1200
     merge.current = { key, t: now }
-    setHist((h) => ({ past: same ? h.past : [...h.past.slice(-99), h.doc], doc: next, next: [] }))
-    setGraded(null); setNote(''); setEdges([]); setSheet(null)
+    const d = resolve(nameDims(next)).doc
+    setHist((h) => ({ past: same ? h.past : [...h.past.slice(-99), h.doc], doc: d, next: [] }))
+    setGraded(null); setNote(''); setEdges([]); setSheet(null); setWarn([]); setMeas((m) => m && [])
   }
   const patch = (id: string, p: Partial<Feature>, key = '') => commit(doc.map((f) => (f.id === id ? ({ ...f, ...p } as Feature) : f)), key && `${id}.${key}`)
   const travel = (dir: 'undo' | 'redo') => {
@@ -137,95 +157,138 @@ export function App() {
     setHist(dir === 'undo' ? { past: h.past.slice(0, -1), doc: doc2, next: [h.doc, ...h.next] } : { past: [...h.past, h.doc], doc: doc2, next: h.next.slice(1) })
     merge.current.key = ''
     if (sketchId && !doc2.some((f) => f.id === sketchId)) setSketchId(null)
-    setGraded(null); setPicked(null); record(dir)
+    setGraded(null); setPicked(null); setWarn([]); setAsking(null); record(dir)
   }
 
-  const sketch = doc.find((f): f is SketchFeature => f.id === sketchId && f.type === 'sketch') ?? null
+  const sketch = doc.find((f): f is SketchFeature => f.id === sketchId && isSketch(f)) ?? null
   const sel = doc.find((f) => f.id === selId) ?? null
   const name = (t: string) => { let i = 1; while (doc.some((f) => f.name === `${t}${i}`)) i++; return `${t}${i}` }
+  const calm = () => { setChoosing(false); setAsking(null); setSheet(null); setGraded(null); setMeas(null) }
 
-  const openSketch = (plane: PlaneName, offset = 0, dir: 1 | -1 = 1) => {
-    const f: SketchFeature = { id: uid(), type: 'sketch', name: name('스케치'), plane, offset, dir, entities: [] }
-    commit([...doc, f]); setSketchId(f.id); setSelId(f.id); setEntId(null); setTool('rect'); setChoosing(false); setPicked(null)
-    record('sketch.start', { plane, offset })
+  /** 예전 스케치를 고칠 때는 그 스케치를 그리던 때의 몸체를 뒤에 비춥니다 */
+  const editSketch = (id: string) => {
+    const i = doc.findIndex((f) => f.id === id)
+    calm(); setSketchId(id); setSelId(id); setTool('select'); setEnts([]); setCut(null); setUnder(null)
+    if (doc.slice(i + 1).some((f) => f.type !== 'sketch' && f.type !== 'end')) cad.build(doc.slice(0, i)).then((r) => setUnder({ id, mesh: r.mesh }), () => {})
   }
-  const clickSketch = () => { if (choosing) { setChoosing(false); return } setEdges([]); setSheet(null); setGraded(null); if (picked) openSketch(picked.plane, picked.offset, picked.dir); else { setChoosing(true); setSelId(null) } }
-  const finishSketch = () => { setSketchId(null); setTool('select'); setEntId(null); record('sketch.finish', { entities: sketch?.entities.length, free: sketch?.entities.reduce((n, e) => n + freeCount(e), 0) }) }
-  const used = new Set(doc.flatMap((f) => (f.type === 'extrude' || f.type === 'revolve' ? [f.sketchId] : [])))
+  const at = sketch ? doc.indexOf(sketch) : -1, before = useMemo(() => (at > 0 ? doc.slice(0, at) : []), [sketchId, at])
+  const backMesh = !sketch ? null : doc.slice(at + 1).some((f) => f.type !== 'sketch' && f.type !== 'end') ? (under?.id === sketch.id ? under.mesh : null) : built.mesh
+  const openSketch = (r: FaceRef) => {
+    const f: SketchFeature = { id: uid(), type: 'sketch', name: name('스케치'), ...linkOf(doc, { plane: r.plane, offset: r.offset, dir: r.dir, ...(r.link ? { link: r.link } : {}) }), geo: empty() }
+    commit(insert(doc, f)); calm(); setSketchId(f.id); setSelId(f.id); setEnts([]); setTool('rect'); setPicked(null); setCut(null)
+    record('sketch.start', { plane: r.plane, offset: r.offset, link: !!f.link })
+  }
+  const planeRef = (f: Feature): FaceRef | null => (f.type === 'plane' ? { plane: f.plane, offset: f.offset, dir: f.from.dir, link: { f: f.id, side: 'end' } } : null)
+  const clickSketch = () => { if (choosing === 'sketch') { setChoosing(false); return } calm(); setEdges([]); const p = sel && planeRef(sel); if (picked) openSketch(picked); else if (p) openSketch(p); else { setChoosing('sketch'); setSelId(null) } }
+  const addPlane = (r: FaceRef) => {
+    const from = r.link ? r : linkOf(doc, { plane: r.plane, offset: r.offset, dir: r.dir }), d = 20 * from.dir, f: Feature = { id: uid(), type: 'plane', name: name('작업평면'), plane: r.plane, from, d, offset: from.offset + d }
+    commit(insert(doc, f)); calm(); setSelId(f.id); setPicked(null); record('feature.plane')
+  }
+  const clickPlane = () => { if (choosing === 'plane') return setChoosing(false); calm(); const p = sel && planeRef(sel); if (picked) addPlane(picked); else if (p) addPlane(p); else { setChoosing('plane'); setSelId(null) } }
+  const choose = (r: FaceRef) => (choosing === 'plane' ? addPlane(r) : openSketch(r))
+  const finishSketch = () => { setSketchId(null); setTool('select'); setEnts([]); setWarn([]); if (sketch) record('sketch.finish', { curves: sketch.geo.cur.length, free: info(sketch.geo).state.dof }) }
+  const used = new Set(doc.flatMap((f) => (f.type === 'extrude' || f.type === 'revolve' || f.type === 'loft' || f.type === 'sweep' ? needs(f) : [])))
+  const freeSketch = () => doc.filter((f): f is SketchFeature => isSketch(f) && !used.has(f.id))
   const addFeature = (kind: 'extrude' | 'cut' | 'revolve') => {
-    setChoosing(false); setSheet(null); setGraded(null)
-    const base = sel?.type === 'sketch' ? sel : doc.filter((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id)).at(-1)
+    calm(); if (sketch) finishSketch()
+    const base = isSketch(sel) ? sel : freeSketch().at(-1)
     if (!base) { setNote('먼저 스케치가 필요합니다. [2D 스케치]를 눌러 평면에 그림을 그려 주세요.'); record('blocked', kind); return }
     if (kind === 'cut' && !built.mesh) { setNote(ERRORS.CUT_NO_BODY); record('blocked', 'CUT_NO_BODY'); return }
-    const id = uid()
+    const id = uid(), axis = base.geo.cur.find((c) => c.kind === 'line' && c.aux && !c.proj)?.id ?? 'V'
     const f: ExtrudeFeature | RevolveFeature = kind === 'revolve'
-      ? { id, type: 'revolve', name: name('회전'), sketchId: base.id, op: 'add', axis: 'V', angle: 360 }
+      ? { id, type: 'revolve', name: name('회전'), sketchId: base.id, op: 'add', axis, angle: 360 }
       : { id, type: 'extrude', name: name(kind === 'cut' ? '잘라내기' : '돌출'), sketchId: base.id, op: kind === 'cut' ? 'cut' : 'add', distance: 10, through: kind === 'cut', flip: false }
-    commit([...doc, f]); setSelId(id); setPicked(null); record(`feature.${kind}`)
+    commit(insert(doc, f)); setSelId(id); setPicked(null); record(`feature.${kind}`)
     // 그림이 덩어리로 자라나는 모습을 보여 줍니다
-    const axis = { XY: 2, XZ: 1, YZ: 0 }[base.plane] as 0 | 1 | 2, at = FRAMES[base.plane].n[axis] * base.offset
+    const ax = { XY: 2, XZ: 1, YZ: 0 }[base.plane] as 0 | 1 | 2, pos = FRAMES[base.plane].n[ax] * base.offset
     const show = f.type === 'extrude' ? { ...f, op: 'add' as const, flip: f.op === 'cut', through: false, distance: f.op === 'cut' ? Math.max(20, ...(built.metrics?.size ?? [])) : f.distance } : f
-    cad.build([base, show]).then((r) => r.mesh && setGrow({ mesh: r.mesh, axis, at, cut: kind === 'cut', spin: kind === 'revolve' }), () => {})
+    cad.build([{ ...base, link: undefined }, show]).then((r) => r.mesh && setGrow({ mesh: r.mesh, axis: ax, at: pos, cut: kind === 'cut', spin: kind === 'revolve' }), () => {})
   }
-  const COPY = ['extrude', 'revolve', 'hole', 'pattern', 'mirror']
+  const addTwo = (kind: 'loft' | 'sweep') => {
+    calm()
+    const l = freeSketch(), shut = l.filter((s) => regions(s.geo).regions.length), open = l.filter((s) => s.geo.cur.some((c) => !c.aux) && !regions(s.geo).regions.length)
+    const [a, b] = kind === 'loft' ? shut.slice(-2) : [shut.at(-1), open.at(-1)]
+    if (!a || !b) { setNote(kind === 'loft' ? '로프트는 나란히 떨어진 두 평면에 닫힌 모양을 하나씩 그려야 합니다. [작업평면]으로 두 번째 평면을 만들 수 있습니다.' : '스윕은 스케치가 두 개 필요합니다. 닫힌 단면 하나, 그리고 그 단면이 따라갈 열린 선 하나를 다른 평면에 그려 주세요.'); record('blocked', kind); return }
+    const id = uid(), f: Feature = kind === 'loft' ? { id, type: 'loft', name: name('로프트'), sketchId: a.id, toId: b.id, op: 'add' } : { id, type: 'sweep', name: name('스윕'), sketchId: a.id, pathId: b.id, op: 'add' }
+    commit(insert(doc, f)); setSelId(id); setPicked(null); record(`feature.${kind}`)
+  }
+  const COPY = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pattern', 'mirror']
   const addCopy = (kind: 'rect' | 'circ' | 'mirror') => {
-    setChoosing(false); setSheet(null); setGraded(null)
-    const src = sel && COPY.includes(sel.type) ? sel : doc.filter((f) => COPY.includes(f.type)).at(-1)
+    calm()
+    const src = sel && COPY.includes(sel.type) ? sel : active(doc).filter((f) => COPY.includes(f.type)).at(-1)
     if (!src || !built.metrics) { setNote('복사할 작업이 없습니다. 구멍이나 원기둥을 하나 만든 뒤 눌러 주세요.'); record('blocked', kind); return }
     // 원래 스케치의 평면 좌표로 몸체 한가운데를 찾아 기본값으로 씁니다
     let root: Feature = src
     while (root.type === 'pattern' || root.type === 'mirror') { const t: string = root.targetId; const up = doc.find((f) => f.id === t); if (!up) break; root = up }
-    const base = (root.type === 'extrude' || root.type === 'revolve') ? doc.find((f): f is SketchFeature => f.type === 'sketch' && f.id === (root as ExtrudeFeature).sketchId) : null
+    const base = 'sketchId' in root ? doc.find((f): f is SketchFeature => isSketch(f) && f.id === (root as ExtrudeFeature).sketchId) : null
     const { min, size } = built.metrics, fr = FRAMES[root.type === 'hole' ? root.plane : base?.plane ?? 'XY']
     const mid = (v: number[]) => Math.round(v.reduce((n, k, i) => n + k * (min[i] + size[i] / 2), 0) * 100) / 100
     const id = uid(), cu = mid(fr.x), cv = mid(fr.y)
     const f: PatternFeature | MirrorFeature = kind === 'mirror' ? { id, type: 'mirror', name: name('미러'), targetId: src.id, axis: 'V', at: cu }
       : { id, type: 'pattern', name: name(kind === 'rect' ? '직사각형패턴' : '원형패턴'), targetId: src.id, kind, nx: 2, dx: 20, ny: 1, dy: 20, n: 4, angle: 360, cu, cv }
-    commit([...doc, f]); setSelId(id); setPicked(null); record(`feature.${kind}`)
+    commit(insert(doc, f)); setSelId(id); setPicked(null); record(`feature.${kind}`)
   }
+  const face = (p: PickedFace) => linkOf(doc, { plane: p.plane, offset: p.offset, dir: p.dir })
   const addHole = () => {
-    setChoosing(false); setSheet(null); setGraded(null)
+    calm()
     if (!built.mesh) { setNote(ERRORS.NO_BODY); record('blocked', 'hole'); return }
     if (!picked) { setNote('구멍을 뚫을 자리를 3D 화면에서 먼저 클릭하세요. 평평한 면이어야 합니다.'); record('blocked', 'hole'); return }
-    const id = uid(), f: Feature = { id, type: 'hole', name: name('구멍'), plane: picked.plane, offset: picked.offset, dir: picked.dir, u: Math.round(picked.u), v: Math.round(picked.v), d: 8, through: true, depth: 10, bore: false, bd: 14, bdepth: 4 }
-    commit([...doc, f]); setSelId(id); setPicked(null); record('feature.hole')
+    const id = uid(), f: Feature = { id, type: 'hole', name: name('구멍'), ...face(picked), kind: 'simple', u: Math.round(picked.u), v: Math.round(picked.v), d: 8, through: true, depth: 10, bd: 14, bdepth: 4 }
+    commit(insert(doc, f)); setSelId(id); setPicked(null); record('feature.hole')
   }
   const addShell = () => {
-    setChoosing(false); setSheet(null); setGraded(null)
+    calm()
     if (!built.mesh) { setNote(ERRORS.NO_BODY); record('blocked', 'shell'); return }
     if (!picked) { setNote('뚜껑처럼 열어 둘 면을 3D 화면에서 먼저 클릭하세요.'); record('blocked', 'shell'); return }
-    const id = uid(), f: Feature = { id, type: 'shell', name: name('쉘'), t: 2, open: [{ plane: picked.plane, offset: picked.offset, dir: picked.dir }] }
-    commit([...doc, f]); setSelId(id); setPicked(null); record('feature.shell')
+    const id = uid(), f: Feature = { id, type: 'shell', name: name('쉘'), t: 2, open: [face(picked)] }
+    commit(insert(doc, f)); setSelId(id); setPicked(null); record('feature.shell')
+  }
+  const addEdge = (type: 'fillet' | 'chamfer') => {
+    calm()
+    if (!built.mesh) { setNote(ERRORS.NO_BODY); record('blocked', type); return }
+    const id = uid()
+    const f = { id, type, name: name(type === 'fillet' ? '모깎기' : '모따기'), size: 2, where: edges.length ? 'pick' : 'vertical', edges } as EdgeFeature
+    commit(insert(doc, f)); setSelId(id); setPicked(null); record(`feature.${type}`, { picked: edges.length })
   }
   const saveMine = () => {
     if (!built.mesh || built.errors.length) { setNote(built.mesh ? '빨간색으로 표시된 작업을 먼저 고친 뒤 보관하세요.' : '보관할 몸체가 아직 없습니다.'); return }
     const mine = load<{ name: string; doc: Doc }[]>('dd.parts', []), base = title.replace(/^\d+\. /, '')
     let n = base, i = 2
     while (mine.some((m) => m.name === n)) n = `${base} ${i++}`
-    save('dd.parts', [...mine, { name: n, doc }]); setNote(`'${n}'을(를) 내 부품에 보관했습니다. 과제 목록의 [16. 내 부품 조립]에서 꺼내 합칠 수 있습니다.`); record('part.save', n)
-  }
-  const addEdge = (type: 'fillet' | 'chamfer') => {
-    setChoosing(false); setSheet(null); setGraded(null)
-    if (!built.mesh) { setNote(ERRORS.NO_BODY); record('blocked', type); return }
-    const id = uid()
-    const f = { id, type, name: name(type === 'fillet' ? '모깎기' : '모따기'), size: 2, where: edges.length ? 'pick' : 'vertical', edges } as EdgeFeature
-    commit([...doc, f]); setSelId(id); setPicked(null); record(`feature.${type}`, { picked: edges.length })
+    save('dd.parts', [...mine, { name: n, doc }]); setNote(`'${n}'을(를) 내 부품에 보관했습니다. 과제 목록의 [${ASM.find((t) => t.free)!.title}]에서 꺼내 합칠 수 있습니다.`); record('part.save', n)
   }
   const removeFeature = (id: string) => {
-    // 이 작업을 바탕으로 만든 작업도 함께 지웁니다
-    const gone = new Set([id])
-    for (const f of doc) if ((f.type === 'extrude' || f.type === 'revolve') ? gone.has(f.sketchId) : (f.type === 'pattern' || f.type === 'mirror') && gone.has(f.targetId)) gone.add(f.id)
+    const gone = family(doc, id) // 이 작업을 바탕으로 만든 작업도 함께 지웁니다
     commit(doc.filter((f) => !gone.has(f.id)))
-    if (id === sketchId) setSketchId(null)
-    setSelId(null); setPicked(null); record('feature.delete')
+    if (sketchId && gone.has(sketchId)) setSketchId(null)
+    setSelId(null); setPicked(null); setAsking(null); record('feature.delete')
   }
-  const removeEntity = (id: string) => { if (sketch) { patch(sketch.id, { entities: sketch.entities.filter((e) => e.id !== id) }); setEntId(null); record('entity.delete') } }
+
+  // ---------- 스케치 ----------
+  const onGeo = (geo: Geo, o: GeoNote = {}) => { if (!sketch) return; patch(sketch.id, { geo }, o.key); if (o.act) record(o.act, o.detail) }
+  const onDim = (id: string, text: string): string | null => { const r = setDimText(doc, sketch!.id, id, text); if ('err' in r) return r.err; commit(r.doc, `dim${id}`); return null }
+  const say = (t: string, w: string[] = []) => { setNote(t); setWarn(w) }
+  const removeEnts = () => { if (!sketch) return; const cur = ents.filter((e) => !['O', 'X', 'Y'].includes(e)); if (cur.length) { onGeo(remove(sketch.geo, new Set(cur)), { act: 'entity.delete' }); setEnts([]) } }
+  const constrain = (t: GeoType) => {
+    if (!sketch) return
+    const r = ents.length ? applyCon(sketch.geo, t, ents) : null
+    if (r && 'g' in r) { onGeo(r.g, { act: 'sketch.con', detail: t }); setTool('select'); return }
+    if (r) return say(r.why, r.warn)
+    setTool(`k:${t}`)
+  }
+  const toggleAux = () => {
+    if (!sketch) return
+    const ids = new Set(ents), cur = sketch.geo.cur.filter((c) => ids.has(c.id) && !c.proj)
+    if (!cur.length) return say('보조선으로 바꿀 선을 먼저 고르세요. 보조선은 위치를 맞추는 데만 쓰고, 돌출할 때는 빠집니다.')
+    const on = cur.some((c) => !c.aux)
+    onGeo({ ...sketch.geo, cur: sketch.geo.cur.map((c) => { if (!cur.includes(c)) return c; const { aux, ...r } = c; void aux; return (on ? { ...r, aux: true } : r) as typeof c }) }, { act: 'sketch.aux' })
+  }
 
   const switchTask = (id: string) => {
     setTaskId(id); save('dd.task', id)
-    setHist({ past: [], doc: load(`dd.doc.${id}`, []), next: [] })
+    setHist({ past: [], doc: openDoc(id), next: [] })
     setBuilt({ mesh: null, metrics: null, errors: [] })
-    setSketchId(null); setSelId(null); setPicked(null); setChoosing(false); setGraded(null); setHints(0); setShowGhost(false); setNote(''); setEdges([]); setGrow(null); setSheet(null)
+    calm(); setSketchId(null); setSelId(null); setPicked(null); setHints(0); setShowGhost(false); setNote(''); setEdges([]); setGrow(null); setCut(null); setCom(false); setDialog(null); setWarn([])
   }
   const finishGrade = (from: 'app' | 'step', result: GradeResult) => {
     setNote(''); setGraded({ from, result }); shown.current++
@@ -234,7 +297,7 @@ export function App() {
   }
   const submit = async () => {
     if (!task) return
-    setChoosing(false); setSheet(null)
+    calm()
     try {
       const r = await cad.grade(doc, task.answer)
       if (r) finishGrade('app', r); else setNote('아직 채점할 몸체가 없습니다. 돌출이나 회전으로 입체를 만들어 주세요.')
@@ -249,44 +312,68 @@ export function App() {
     const b = await cad.step(doc).catch(() => null)
     if (b) { download(b, `${task?.id ?? '자유연습'}.step`); record('step.export') } else setNote('저장할 몸체가 없습니다.')
   }
+  const toggleMeasure = () => { if (!built.mesh) return setNote('잴 몸체가 아직 없습니다.'); const on = !meas; calm(); setPicked(null); setEdges([]); setMeas(on ? [] : null); setNote(''); if (on) record('measure') }
+  const toggleCut = () => {
+    if (cut) return setCut(null)
+    if (!built.metrics) return setNote('잘라 볼 몸체가 아직 없습니다.')
+    setSheet(null); setGraded(null); setMeas(null); setPicked(null); setEdges([])
+    setCut({ plane: 'XZ', at: Math.round(-(built.metrics.min[1] + built.metrics.size[1] / 2) * 100) / 100, flip: false }); record('section')
+  }
+  const goHome = () => document.querySelector<HTMLButtonElement>('.viewer [aria-label="처음 각도로 보기"]')?.click()
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
     if (asm || (e.target as HTMLElement).matches('input,select,textarea')) return
-    const z = e.key.toLowerCase()
-    if ((e.ctrlKey || e.metaKey) && z === 'z') { e.preventDefault(); travel(e.shiftKey ? 'redo' : 'undo') }
-    else if ((e.ctrlKey || e.metaKey) && z === 'y') { e.preventDefault(); travel('redo') }
-    else if (!e.ctrlKey && !e.metaKey && !e.altKey && (sketch ? ['KeyL', 'KeyC'] : ['KeyS', 'KeyE', 'KeyR', 'KeyF', 'KeyH']).includes(e.code)) {
-      e.preventDefault()
-      if (e.code === 'KeyL') setTool('line'); else if (e.code === 'KeyC') setTool('circle'); else if (e.code === 'KeyS') clickSketch()
-      else if (e.code === 'KeyE') addFeature('extrude'); else if (e.code === 'KeyR') addFeature('revolve'); else if (e.code === 'KeyH') { setMore(true); addHole() } else { if (!showAll) setMore(true); addEdge('fillet') }
-    }
-    else if (e.key === 'Escape') { setSheet(null); setGraded(null); setNote(''); setChoosing(false); setPicked(null); setEdges([]) }
-    else if (e.key === 'Delete') { if (sketch && entId) removeEntity(entId); else if (!sketch && selId) removeFeature(selId) }
+    const z = e.key.toLowerCase(), S = sketch
+    if ((e.ctrlKey || e.metaKey) && z === 'z') { e.preventDefault(); return travel(e.shiftKey ? 'redo' : 'undo') }
+    if ((e.ctrlKey || e.metaKey) && z === 'y') { e.preventDefault(); return travel('redo') }
+    if (e.key === 'Escape') { if (dialog) return setDialog(null); setSheet(null); setGraded(null); setNote(''); setChoosing(false); setAsking(null); setPicked(null); setEdges([]); setWarn([]); if (meas) setMeas(null); return }
+    if (dialog || e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.key === 'F6') { e.preventDefault(); return goHome() }
+    if (e.key === 'F8' || e.key === 'F9') { e.preventDefault(); return setAllMarks(e.key === 'F8') }
+    if (e.key === 'Delete') { if (S) removeEnts(); else if (selId) removeFeature(selId); return }
+    const run: Record<string, () => void> = S ? { KeyL: () => setTool('line'), KeyC: () => setTool('circle'), KeyR: () => setTool('rect'), KeyD: () => setTool('dim'), KeyT: () => setTool('trim'), KeyO: () => setTool('offset'), KeyF: () => setTool('round'), KeyX: toggleAux, KeyE: () => addFeature('extrude'), KeyA: () => tool !== 'line' && setTool('arcT') }
+      : { KeyS: clickSketch, KeyE: () => addFeature('extrude'), KeyR: () => addFeature('revolve'), KeyM: toggleMeasure, KeyH: () => { setMore(true); addHole() }, KeyF: () => { if (!showAll) setMore(true); addEdge('fillet') } }
+    if (run[e.code]) { e.preventDefault(); run[e.code]() }
   }
   useEffect(() => { const f = (e: KeyboardEvent) => keys.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f) }, [])
 
   // ---------- 안내 ----------
   const pass = graded?.from === 'app' && graded.result.pass
   const steps = task?.steps ?? []
-  let at = 0
-  steps.forEach((s, i) => { if (stepDone(s, doc, !!pass)) at = i + 1 })
-  const step = guide ? steps[at] : undefined
+  let now = 0
+  steps.forEach((s, i) => { if (stepDone(s, doc, !!pass)) now = i + 1 })
+  const step = guide ? steps[now] : undefined
   const glow = useMemo(() => {
     if (!step) return ''
-    const drawing = ['rect', 'line', 'circle', 'poly', 'slot'].includes(step.button)
+    const drawing = ['rect', 'line', 'circle', 'poly', 'slot', 'dim', 'project', 'arcC', 'k:tan'].includes(step.button)
     if (sketch) return drawing ? step.button : 'finish'
-    if (drawing) return doc.some((f) => f.type === 'sketch' && !used.has(f.id)) ? 'edit' : 'sketch'
+    if (drawing) return freeSketch().length ? 'edit' : 'sketch'
     return step.button
   }, [step, sketch, doc])
   const tool_ = (id: string, text: string, desc: string, on: () => void, o: Partial<ToolProps> = {}) => <Tool id={id} text={text} desc={desc} on={on} glow={glow === id} {...o} />
+  const draw_ = (id: DrawTool, text: string, desc: string, o: Partial<ToolProps> = {}) => tool_(id, text, desc, () => setTool(id), { active: tool === id, ...o })
 
   const errs = (id: string) => built.errors.filter((e) => e.featureId === id)
-  const looseSketches = useMemo(() => doc.filter((f) => f.type === 'sketch' && (!used.has(f.id) || f.id === selId || (sel && (sel.type === 'extrude' || sel.type === 'revolve') && sel.sketchId === f.id))), [doc, selId])
+  const looseSketches = useMemo(() => active(doc).filter((f) => isSketch(f) && (!used.has(f.id) || f.id === selId || (sel && needs(sel).includes(f.id)))), [doc, selId])
   const order = [...TASKS, ...ASM], nextTask = order[order.findIndex((t) => t.id === taskId) + 1]
-  const loose = doc.filter((f) => f.type === 'sketch').map((f) => [f.name, f.entities.reduce((n, e) => n + freeCount(e), 0)] as const).filter(([, n]) => n > 0)
+  const loose = doc.filter(isSketch).filter((f) => info(f.geo).state.dof > 0).map((f) => f.name)
   const pickedEdges = useMemo(() => (sel && (sel.type === 'fillet' || sel.type === 'chamfer') ? [] : edges), [edges, sel])
   const showAll = more || !task || task.level !== '기본'
+  const size = built.metrics?.size, planes = useMemo((): PlaneView[] => {
+    const r = Math.max(28, ...(size ?? [40]).map((v) => v * 0.68)), mid = (p: PlaneName): [number, number] => { if (!built.metrics) return [0, 0]; const { min, size } = built.metrics; return [FRAMES[p].x, FRAMES[p].y].map((v) => v.reduce((n, k, i) => n + k * (min[i] + size[i] / 2), 0)) as [number, number] }
+    const work = active(doc).flatMap((f): PlaneView[] => (f.type === 'plane' ? [{ id: f.id, name: f.name, ref: planeRef(f)!, c: mid(f.plane), r, on: f.id === selId }] : []))
+    return choosing ? [...(Object.keys(FRAMES) as PlaneName[]).map((p): PlaneView => ({ name: `${p} 평면`, ref: { plane: p, offset: 0, dir: 1 }, c: [0, 0], r })), ...work] : work
+  }, [doc, choosing, selId, size?.join()])
+  const handle = useMemo((): Handle | null => {
+    if (sketch || !sel || sel.type !== 'extrude' || sel.off || sel.to || (sel.op === 'cut' && sel.through) || asking || sel.ex?.distance) return null
+    const sk = doc.find((f) => f.id === sel.sketchId)
+    if (!isSketch(sk)) return null
+    let r; try { const l = regions(sk.geo).regions; r = l.find((q) => sel.pick ? sel.pick.includes(q.key) : q.auto) } catch { return null }
+    if (!r) return null
+    const e = ends(sel, sk)
+    return { id: sel.id, from: to3(sk.plane, e.end, ...r.inside), dir: FRAMES[sk.plane].n.map((v) => v * e.sign) as [number, number, number], value: sel.mid ? sel.distance / 2 : sel.distance }
+  }, [doc, selId, sketch, asking])
   const openSheet = async () => {
     if (sheet) return setSheet(null)
     setGraded(null); setNote('')
@@ -302,66 +389,42 @@ export function App() {
     {(['기본', '중급', '심화'] as const).map((lv) => <optgroup key={lv} label={lv}>{TASKS.filter((t) => t.level === lv).map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{t.title}</option>)}</optgroup>)}
     <optgroup label="조립">{ASM.map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{t.title}</option>)}</optgroup><option value="free">자유 연습</option></select>
 
+  // ---------- 메뉴 ----------
+  const suppress = (f: Feature) => { patch(f.id, { off: f.off ? undefined : true }); record('feature.suppress', !f.off) }
+  const endAt = doc.findIndex((f) => f.type === 'end')
+  const rollTo = (id: string | null) => { const rest = doc.filter((f) => f.type !== 'end'), i = rest.findIndex((f) => f.id === id); commit(id === null || i >= rest.length - 1 ? rest : [...rest.slice(0, i + 1), { id: uid(), type: 'end', name: '부품 끝' }, ...rest.slice(i + 1)]); setSelId(null); record('rollback', id !== null) }
+  const shift = (id: string, by: -1 | 1) => { const n = move(doc, id, by); if (n) { commit(n); record('feature.move') } else setNote('이 작업은 앞의 작업을 바탕으로 만들어져서 순서를 바꿀 수 없습니다.') }
+  const nodeMenu = (f: Feature): MenuItem[] => [
+    ...(isSketch(f) ? [{ text: '스케치 편집', on: () => editSketch(f.id) }] : [{ text: '특성 고치기', on: () => { setSelId(f.id); setAsking(null) } }]), ...(f.type === 'plane' ? [{ text: '이 평면에 스케치', on: () => openSketch(planeRef(f)!) }] : []),
+    { text: '이름 바꾸기', on: () => setRenaming(f.id) }, { text: f.off ? '억제 풀기' : '억제 (잠시 빼기)', on: () => suppress(f) }, null,
+    { text: '위로 옮기기', on: () => shift(f.id, -1) }, { text: '아래로 옮기기', on: () => shift(f.id, 1) }, { text: '여기까지만 보기 (부품 끝)', on: () => rollTo(f.id) }, ...(endAt >= 0 ? [{ text: '끝까지 모두 보기', on: () => rollTo(null) }] : []), null,
+    { text: '지우기', hot: 'Delete', on: () => removeFeature(f.id) }]
+  const sketchMenu = (): MenuItem[] => [
+    ...(tool !== 'select' ? [{ text: '도구 끝내기', hot: 'Esc', on: () => setTool('select') }] : []), { text: '선', hot: 'L', on: () => setTool('line') }, { text: '직사각형', hot: 'R', on: () => setTool('rect') }, { text: '원', hot: 'C', on: () => setTool('circle') }, { text: '치수', hot: 'D', on: () => setTool('dim') }, { text: '자르기', hot: 'T', on: () => setTool('trim') }, null,
+    { text: '보조선으로 바꾸기', hot: 'X', off: !ents.length, on: toggleAux }, { text: '고른 것 지우기', hot: 'Delete', off: !ents.length, on: removeEnts }, { text: allMarks ? '구속 기호 숨기기' : '구속 기호 모두 보기', hot: allMarks ? 'F9' : 'F8', on: () => setAllMarks(!allMarks) }, null, { text: '스케치 마무리', on: finishSketch }, { text: '마무리하고 돌출', hot: 'E', on: () => addFeature('extrude') }]
+  const viewMenu = (): MenuItem[] => [
+    { text: picked ? '이 면에 스케치' : '2D 스케치', hot: 'S', on: clickSketch }, { text: '돌출', hot: 'E', on: () => addFeature('extrude') }, { text: '회전', hot: 'R', on: () => addFeature('revolve') }, ...(picked ? [{ text: '여기에 구멍', hot: 'H', on: addHole }, { text: '이 면을 열고 쉘', on: addShell }, { text: '이 면에서 띄운 작업평면', on: clickPlane }] : []), ...(edges.length ? [{ text: `모서리 ${edges.length}개 모깎기`, hot: 'F', on: () => addEdge('fillet') }, { text: `모서리 ${edges.length}개 모따기`, on: () => addEdge('chamfer') }] : []), null,
+    { text: '측정', hot: 'M', on: toggleMeasure }, { text: cut ? '단면 보기 끝내기' : '단면 보기', on: toggleCut }, { text: '처음 각도로 보기', hot: 'F6', on: goHome }, { text: '실행 취소', hot: 'Ctrl+Z', off: !hist.past.length, on: () => travel('undo') }]
+
+  const planeCards = (Object.keys(FRAMES) as PlaneName[]).map((p) => <button key={p} data-testid={`plane-${p}`} className={`plane${step && 'sketch' in step.need && step.need.sketch === p ? ' glow' : ''}`} onClick={() => choose({ plane: p, offset: 0, dir: 1 })}>
+    <svg viewBox="0 0 40 34" aria-hidden><path d="M20 2 37 11 20 20 3 11Z" className={p === 'XY' ? 'f' : ''} /><path d="M3 11 20 20V33L3 24Z" className={p === 'XZ' ? 'f' : ''} /><path d="M37 11 20 20V33L37 24Z" className={p === 'YZ' ? 'f' : ''} /></svg>
+    <span>{FRAMES[p].label}</span></button>)
+  const mat = doc.find((f) => f.type === 'material'), density = mat ? MATERIALS[mat.name] : undefined
   const panel = () => {
-    if (sketch) {
-      const upd = (e: Entity, k: string) => patch(sketch.id, { entities: sketch.entities.map((q) => (q.id === e.id ? e : q)) }, `${e.id}${k}`)
-      return <><h2><Icon n="sketch" s={20} />{sketch.name}</h2>
-        <p className="sub">{FRAMES[sketch.plane].label}{sketch.offset ? ` · 위치 ${sketch.offset}` : ''}</p>
-        {!sketch.entities.length && <p className="empty">화면을 클릭해 시작점을 찍고, 한 번 더 클릭해 끝냅니다. 대충 그린 뒤 여기서 숫자로 고치세요.</p>}
-        {sketch.entities.length > 0 && (() => { const n = sketch.entities.reduce((m, e) => m + freeCount(e), 0)
-          return <p className={`defined ${n ? 'free' : ''}`} data-testid="defined">{n ? `정해지지 않은 값 ${n}개. 보라색 도형은 끌면 움직입니다. 치수를 넣으면 검은색으로 확정됩니다.` : '모든 치수가 확정되었습니다.'}</p> })()}
-        {sketch.entities.map((e) => <section key={e.id} className={`ent-card${e.id === entId ? ' on' : ''}`} onPointerDown={() => setEntId(e.id)}>
-          <header><b>{{ rect: '직사각형', circle: '원', poly: '폴리곤', slot: '슬롯', line: e.kind === 'line' && e.closed ? '선 (닫힘)' : '선 (열림)' }[e.kind]}</b><button className="link" onClick={() => removeEntity(e.id)}>지우기</button></header>
-          {e.kind === 'rect' && <div className="grid2"><Dim e={e} k="w" label="가로" min={0} focus on={upd} /><Dim e={e} k="h" label="세로" min={0} on={upd} /><Dim e={e} k="x" label="시작 X" on={upd} /><Dim e={e} k="y" label="시작 Y" on={upd} /></div>}
-          {e.kind !== 'rect' && e.kind !== 'line' && <div className="grid2">
-            {e.kind === 'circle' && <><Dim e={e} k="d" label="지름" min={0} focus on={upd} /><i /></>}
-            {e.kind === 'poly' && <><Dim e={e} k="s" label="맞변 거리" min={0} focus on={upd} /><Num label="변의 수" value={e.n} min={2} onChange={(n) => Number.isInteger(n) && n <= 24 && upd({ ...e, n }, 'n')} /></>}
-            {e.kind === 'slot' && <><Dim e={e} k="l" label="중심 거리" min={0} focus on={upd} /><Dim e={e} k="d" label="폭" min={0} on={upd} /></>}
-            <Dim e={e} k="cx" label="중심 X" on={upd} /><Dim e={e} k="cy" label="중심 Y" on={upd} />
-            {e.kind === 'slot' && <label className="check"><input type="checkbox" checked={!!e.v} onChange={(q) => upd({ ...e, v: q.target.checked }, 'v')} />세로 방향</label>}</div>}
-          {e.kind === 'line' && <>{!e.closed && <p className="warn">{ERRORS.SKETCH_OPEN}</p>}
-            <div className="grid2">{(e.hv ?? hvOf(e.pts, e.closed)).map((t, i) => t && <Dim key={i} e={e} k={`L${i}`} label={`${i + 1}번 ${t === 'H' ? '가로' : '세로'}`} min={0} on={upd} />)}</div>
-            <details open={(e.hv ?? hvOf(e.pts, e.closed)).some((t) => !t)}><summary>꼭짓점 좌표</summary>{e.pts.map((_, i) => <div className="pt" key={i}><span>{i + 1}</span><Dim e={e} k={`X${i}`} label="X" on={upd} /><Dim e={e} k={`Y${i}`} label="Y" on={upd} /></div>)}</details></>}
-        </section>)}</>
-    }
-    if (choosing) return <><h2>어디에 그릴까요?</h2><p className="sub">평면 하나를 고르세요. 이미 만든 몸체의 평평한 면을 3D 화면에서 클릭해도 됩니다.</p>
-      {(Object.keys(FRAMES) as PlaneName[]).map((p) => <button key={p} data-testid={`plane-${p}`} className={`plane${step && 'sketch' in step.need && step.need.sketch === p ? ' glow' : ''}`} onClick={() => openSketch(p)}>
-        <svg viewBox="0 0 40 34" aria-hidden><path d="M20 2 37 11 20 20 3 11Z" className={p === 'XY' ? 'f' : ''} /><path d="M3 11 20 20V33L3 24Z" className={p === 'XZ' ? 'f' : ''} /><path d="M37 11 20 20V33L37 24Z" className={p === 'YZ' ? 'f' : ''} /></svg>
-        <span>{FRAMES[p].label}</span></button>)}
+    if (sketch) return <SketchPanel key={sketch.id} sketch={sketch} sel={ents} onSel={setEnts} onGeo={onGeo} onDim={onDim} warn={warn} />
+    if (choosing) return <><h2>{choosing === 'plane' ? '어느 평면에서 띄울까요?' : '어디에 그릴까요?'}</h2><p className="sub">평면 하나를 고르세요. 3D 화면에서 주황색 평면이나 몸체의 평평한 면을 클릭해도 됩니다.</p>
+      {planeCards}{doc.filter((f) => f.type === 'plane').map((f) => <button key={f.id} className="plane" onClick={() => choose(planeRef(f)!)}><Icon n="plane" s={34} /><span>{f.name}</span></button>)}
       <button className="link" onClick={() => setChoosing(false)}>취소</button></>
-    if (sel) return <><h2><Icon n={iconOf(sel)} s={20} />{sel.name}</h2>
-      {errs(sel.id).map((e) => <p className="warn" key={e.code}>{ERRORS[e.code]}</p>)}
-      {sel.type === 'sketch' && <><p className="sub">{FRAMES[sel.plane].label} · 도형 {sel.entities.length}개</p>
-        <button data-testid="edit" className={`wide${glow === 'edit' ? ' glow' : ''}`} onClick={() => { setSketchId(sel.id); setTool('select') }}>스케치 편집</button>
-        <Num key={sel.id} label="평면 위치" value={sel.offset} onChange={(offset) => patch(sel.id, { offset }, 'offset')} /></>}
-      {(sel.type === 'extrude' || sel.type === 'revolve') && <Section name="입력 형상"><div className="row"><span>프로파일</span><button onClick={() => setSelId(sel.sketchId)}><Icon n="sketch" s={17} />{doc.find((f) => f.id === sel.sketchId)?.name ?? '없음'}</button></div>
-        {sel.type === 'revolve' && <div className="row"><span>회전축</span><select aria-label="회전축" value={sel.axis} onChange={(e) => patch(sel.id, { axis: e.target.value as 'V' | 'H' })}><option value="V">세로축 (파랑)</option><option value="H">가로축 (빨강)</option></select></div>}</Section>}
-      {sel.type === 'extrude' && <Section name="동작">
-        {!(sel.op === 'cut' && sel.through) && <><Choice label="방향" value={sel.mid ? 'both' : sel.flip ? 'flip' : 'dir'} options={[['dir', 'dir', '기본 방향'], ['flip', 'flip', '반대 방향'], ['both', 'both', '양쪽으로 반씩']]} on={(v) => patch(sel.id, { mid: v === 'both', flip: v === 'flip' })} />
-          <Num key={sel.id} label="거리" value={sel.distance} min={0} focus onChange={(distance) => patch(sel.id, { distance }, 'dist')} /></>}
-        {sel.op === 'cut' && <label className="check"><input type="checkbox" checked={sel.through} onChange={(e) => patch(sel.id, { through: e.target.checked })} />전체 관통</label>}</Section>}
-      {sel.type === 'revolve' && <Section name="동작"><Num key={sel.id} label="각도" value={sel.angle} min={0} focus onChange={(angle) => patch(sel.id, { angle }, 'angle')} /></Section>}
-      {(sel.type === 'extrude' || sel.type === 'revolve') && <Section name="출력"><Choice label="부울" value={sel.op} options={[['add', 'join', '접합 (더하기)'], ['cut', 'minus', '잘라내기 (빼기)']]} on={(op) => patch(sel.id, { op })} /></Section>}
-      {(sel.type === 'pattern' || sel.type === 'mirror') && <p className="sub">{doc.find((f) => f.id === sel.targetId)?.name}을(를) 복사합니다.</p>}
-      {sel.type === 'pattern' && (() => { const P = (k: 'nx' | 'dx' | 'ny' | 'dy' | 'n' | 'angle' | 'cu' | 'cv', label: string, min?: number, focus = false) => <Num key={sel.id + k} label={label} value={sel[k]} min={min} focus={focus} onChange={(v) => patch(sel.id, { [k]: v }, k)} />
-        return sel.kind === 'rect' ? <div className="grid2">{P('nx', '가로 개수', 0, true)}{P('dx', '가로 간격')}{P('ny', '세로 개수', 0)}{P('dy', '세로 간격')}</div>
-          : <div className="grid2">{P('n', '개수', 0, true)}{P('angle', '전체 각도', 0)}{P('cu', '중심 X')}{P('cv', '중심 Y')}</div> })()}
-      {sel.type === 'mirror' && <><fieldset><legend>거울의 방향</legend>{([['V', '좌우로 복사 (세로 거울)'], ['H', '위아래로 복사 (가로 거울)']] as const).map(([a, t]) => <label className="check" key={a}><input type="radio" checked={sel.axis === a} onChange={() => patch(sel.id, { axis: a })} />{t}</label>)}</fieldset>
-        <Num key={sel.id} label="거울 위치" value={sel.at} onChange={(at) => patch(sel.id, { at }, 'at')} /></>}
-      {sel.type === 'hole' && (() => { const P = (k: 'u' | 'v' | 'd' | 'depth' | 'bd' | 'bdepth', label: string, min?: number, focus = false) => <Num key={sel.id + k} label={label} value={sel[k]} min={min} focus={focus} onChange={(v) => patch(sel.id, { [k]: v }, k)} />
-        return <><Section name="위치"><div className="grid2">{P('u', '가로 위치')}{P('v', '세로 위치')}</div></Section>
-          <Section name="구멍">{P('d', '지름', 0, true)}<label className="check"><input type="checkbox" checked={sel.through} onChange={(e) => patch(sel.id, { through: e.target.checked })} />전체 관통</label>{!sel.through && P('depth', '깊이', 0)}</Section>
-          <Section name="자리파기"><label className="check"><input type="checkbox" checked={sel.bore} onChange={(e) => patch(sel.id, { bore: e.target.checked })} />볼트 머리가 들어갈 자리</label>{sel.bore && <div className="grid2">{P('bd', '자리 지름', 0)}{P('bdepth', '자리 깊이', 0)}</div>}</Section></> })()}
-      {sel.type === 'shell' && <><Num key={sel.id} label="벽 두께" value={sel.t} min={0} focus onChange={(t) => patch(sel.id, { t }, 't')} /><p className="sub">고른 면이 열린 상자가 됩니다.</p></>}
-      {(sel.type === 'fillet' || sel.type === 'chamfer') && <><Num key={sel.id} label={sel.type === 'fillet' ? '반지름' : '크기'} value={sel.size} min={0} focus onChange={(size) => patch(sel.id, { size }, 'size')} />
-        <fieldset><legend>어느 모서리</legend>{([...(sel.edges.length ? [['pick', `골라 둔 모서리 ${sel.edges.length}개`]] : []), ['vertical', '세로 모서리 전부'], ['top', '윗면 둘레'], ['all', '모든 모서리']] as [EdgeFeature['where'], string][]).map(([w, t]) => <label className="check" key={w}><input type="radio" checked={sel.where === w} onChange={() => patch(sel.id, { where: w })} />{t}</label>)}</fieldset>
-        {!sel.edges.length && <p className="sub">일부만 다듬으려면 이 작업을 지우고, 3D 화면에서 모서리를 먼저 클릭한 뒤 누르세요.</p>}</>}
-      <div className="okrow"><button className="primary" onClick={() => setSelId(null)}>확인</button><button className="link" onClick={() => removeFeature(sel.id)}>이 작업 지우기</button></div></>
-    return <><h2>부품 정보</h2>{built.metrics ? <dl>
-      <dt>크기</dt><dd>{built.metrics.size.map((v) => Math.round(v * 100) / 100).join(' × ')} mm</dd>
-      <dt>부피</dt><dd>{(built.metrics.volume / 1000).toFixed(2)} cm³</dd><dt>겉넓이</dt><dd>{(built.metrics.area / 100).toFixed(2)} cm²</dd></dl>
+    if (sel) return <Panel key={sel.id} doc={doc} f={sel} errors={errs(sel.id)} glow={glow} asking={asking === sel.id} patch={(p, k) => patch(sel.id, p, k)} onEdit={() => editSketch(sel.id)} onAsk={() => { setAsking(sel.id); setNote('') }} onSelect={(id) => { setSelId(id); setAsking(null) }} onRemove={() => removeFeature(sel.id)} />
+    const m = built.metrics, r = (v: number) => Math.round(v * 100) / 100
+    return <><h2>부품 정보</h2>{m ? <dl>
+      <dt>크기</dt><dd>{m.size.map(r).join(' × ')} mm</dd>
+      <dt>부피</dt><dd>{(m.volume / 1000).toFixed(2)} cm³</dd><dt>겉넓이</dt><dd>{(m.area / 100).toFixed(2)} cm²</dd>
+      <dt>재질</dt><dd><select aria-label="재질" value={mat?.name ?? ''} onChange={(e) => { const v = e.target.value, rest = doc.filter((f) => f.type !== 'material'); commit(v ? [...rest, { id: 'material', type: 'material', name: v }] : rest); record('material', v) }}><option value="">고르지 않음</option>{Object.keys(MATERIALS).map((k) => <option key={k}>{k}</option>)}</select></dd>
+      {density !== undefined && <><dt>질량</dt><dd data-testid="mass">{((m.volume / 1000) * density).toFixed(1)} g</dd></>}
+      <dt><button className="link" onClick={() => setCom(!com)}>{com ? '무게중심 숨기기' : '무게중심 보기'}</button></dt><dd>{m.com.map(r).join(', ')}</dd></dl>
       : <p className="empty">아직 입체가 없습니다. [2D 스케치]부터 시작하세요.</p>}
-      {built.metrics && <p className="sub">모형 트리에서 항목을 누르면 치수를 바꿀 수 있습니다. 바꾸면 뒤 작업까지 모두 다시 계산됩니다.</p>}</>
+      {m && <p className="sub">모형 트리에서 항목을 누르면 치수를 바꿀 수 있습니다. 오른쪽 버튼을 누르면 억제, 순서 바꾸기, 되돌려 보기가 있습니다.</p>}</>
   }
 
   if (ready !== true) return <div className="boot">{ready === false ? <><b>CAD 엔진을 불러오는 중입니다</b><span>처음 한 번은 몇 초 걸립니다.</span></>
@@ -375,74 +438,102 @@ export function App() {
 
   // 쓰인 스케치는 그것을 쓴 작업 아래로 들어갑니다 (CAD 모형 트리의 관례)
   const owner = new Map<string, string>()
-  for (const f of doc) if ((f.type === 'extrude' || f.type === 'revolve') && !owner.has(f.sketchId)) owner.set(f.sketchId, f.id)
-  const lastFree = doc.filter((q) => q.type === 'sketch' && !used.has(q.id)).at(-1)
-  const node = (f: Feature) => <button className={`node ${selId === f.id ? 'on ' : ''}${errs(f.id).length ? 'bad ' : ''}${glow === 'edit' && f === lastFree && selId !== f.id ? 'glow' : ''}`}
-    onClick={() => { if (sketch) finishSketch(); setSelId(selId === f.id && !sketch ? null : f.id); setChoosing(false); setPicked(null) }}
-    onDoubleClick={() => { if (f.type === 'sketch') { setSelId(f.id); setSketchId(f.id); setTool('select') } }}>
-    <Icon n={iconOf(f)} s={18} /><span>{f.name}</span><small>{f.type === 'sketch' ? f.plane : f.type === 'extrude' ? (f.op === 'cut' && f.through ? '관통' : `${f.distance} mm`) : f.type === 'revolve' ? `${f.angle}°` : f.type === 'pattern' ? `${f.kind === 'rect' ? f.nx * f.ny : f.n}개` : f.type === 'mirror' ? '' : f.type === 'hole' ? `Ø${f.d}` : f.type === 'shell' ? `${f.t} mm` : `${f.size} mm`}</small></button>
-  const title = task?.title ?? '자유 연습'
+  for (const f of doc) if (['extrude', 'revolve', 'loft', 'sweep'].includes(f.type)) for (const id of needs(f)) if (!owner.has(id)) owner.set(id, f.id)
+  const lastFree = freeSketch().at(-1), live = new Set(active(doc).map((f) => f.id))
+  const small = (f: Feature) => f.off ? '억제됨' : f.type === 'sketch' ? f.plane : f.type === 'extrude' ? (f.op === 'cut' && f.through ? '관통' : f.to ? '면까지' : `${Math.round(f.distance * 100) / 100} mm`) : f.type === 'revolve' ? `${f.angle}°` : f.type === 'pattern' ? `${f.kind === 'rect' ? f.nx * f.ny : f.n}개` : f.type === 'hole' ? f.size ?? `Ø${f.d}` : f.type === 'shell' ? `${f.t} mm` : f.type === 'plane' ? `${Math.round(f.offset * 100) / 100}` : f.type === 'fillet' || f.type === 'chamfer' ? `${f.size} mm` : ''
+  const node = (f: Feature) => renaming === f.id ? <input className="node" autoFocus aria-label="새 이름" defaultValue={f.name} onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') { e.currentTarget.value = f.name; e.currentTarget.blur() } }} onBlur={(e) => { const t = e.target.value.trim(); setRenaming(null); if (t && t !== f.name) patch(f.id, { name: t }) }} />
+    : <button className={`node ${selId === f.id ? 'on ' : ''}${errs(f.id).length ? 'bad ' : ''}${live.has(f.id) ? '' : 'off '}${glow === 'edit' && f === lastFree && selId !== f.id ? 'glow' : ''}`} title={errs(f.id).map((e) => ERRORS[e.code]).join(' ') || undefined}
+      onClick={() => { if (sketch) finishSketch(); setSelId(selId === f.id && !sketch ? null : f.id); setChoosing(false); setAsking(null); setPicked(null) }} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: nodeMenu(f) }) }}
+      onDoubleClick={() => { if (isSketch(f)) editSketch(f.id) }}>
+      <Icon n={iconOf(f)} s={18} /><span>{f.name}</span><small>{small(f)}</small></button>
+  const title = task?.title ?? '자유 연습', tree = doc.filter((f) => !owner.has(f.id) && f.type !== 'param' && f.type !== 'material')
+  const con_ = (t: GeoType) => tool_(`k:${t}`, CON[t].name, `${CON[t].desc} ${CON[t].pick}`, () => constrain(t), { active: tool === `k:${t}`, tiny: true })
+  const measured = meas && built.mesh ? measure3(built.mesh, meas) : [], c = cut && built.metrics ? (() => { const N = FRAMES[cut.plane].n, k = N.findIndex((v) => v), a = built.metrics!.min[k] * N[k], b = (built.metrics!.min[k] + built.metrics!.size[k]) * N[k]; return { lo: Math.min(a, b), hi: Math.max(a, b) } })() : null
+  const st = sketch && info(sketch.geo).state
 
   return <div className="app">
     <header className="bar">
       <TitleBar title={title} undo={hist.past.length ? () => travel('undo') : undefined} redo={hist.next.length ? () => travel('redo') : undefined}>
         <button onClick={saveMine}>내 부품에 보관</button><button onClick={saveStep}>STEP 저장</button>{task && <button onClick={() => fileRef.current!.click()}>Inventor STEP 비교</button>}
         <button onClick={() => download(new Blob([JSON.stringify({ task: taskId, doc, metrics: built.metrics, errors: built.errors, log: log.current }, null, 1)], { type: 'application/json' }), '디딤돌_기록.json')}>조작 기록 저장</button>
-        <button disabled={!doc.length} onClick={() => { commit([]); setSketchId(null); setSelId(null); setPicked(null); record('reset') }}>처음부터 다시</button>
+        <button disabled={!doc.length} onClick={() => { commit(normalize(task?.start ?? [])); calm(); setSketchId(null); setSelId(null); setPicked(null); setCut(null); record('reset') }}>처음부터 다시</button><button onClick={() => setDialog('help')}>단축키</button>
         <input ref={fileRef} type="file" accept=".stp,.step" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) compareStep(f) }} /></TitleBar>
-      <Tabs tabs={[{ text: '3D 모형', active: !sketch, on: finishSketch }, { text: '스케치', active: !!sketch, on: () => { if (sel?.type === 'sketch') { setSketchId(sel.id); setTool('select') } else clickSketch() } }]} />
+      <Tabs tabs={[{ text: '3D 모형', active: !sketch, on: finishSketch }, { text: '스케치', active: !!sketch, on: () => { if (isSketch(sel)) editSketch(sel.id); else clickSketch() } }]} />
       {sketch ? <div className="ribbon" role="toolbar" aria-label="스케치 도구">
-        <Group name="선택">{tool_('select', '선택', '도형을 고르거나 끌어 움직입니다. 보라색(미정)만 움직입니다.', () => setTool('select'), { active: tool === 'select', hot: 'Esc' })}</Group>
-        <Group name="작성">{tool_('line', '선', '꼭짓점을 이어 그립니다. 시작점에서 끝내야 덩어리로 만들 수 있습니다.', () => setTool('line'), { active: tool === 'line', hot: 'L' })}
-          {tool_('circle', '원', '중심을 찍고 바깥으로 벌립니다.', () => setTool('circle'), { active: tool === 'circle', hot: 'C' })}
-          {tool_('rect', '직사각형', '마주 보는 두 모서리를 찍습니다.', () => setTool('rect'), { active: tool === 'rect' })}
-          <Stack>{tool_('slot', '슬롯', '양 끝이 둥근 긴 구멍 모양입니다.', () => setTool('slot'), { active: tool === 'slot', small: true })}
-            {tool_('poly', '폴리곤', '육각형 같은 정다각형입니다. 변의 수를 바꿀 수 있습니다.', () => setTool('poly'), { active: tool === 'poly', small: true })}</Stack></Group>
-        <Group name="눈금"><label className="snap">눈금 맞춤<select value={snap} onChange={(e) => setSnap(Number(e.target.value))}><option value={5}>5 mm</option><option value={1}>1 mm</option><option value={0.5}>0.5 mm</option></select></label></Group>
+        <Group name="선택">{draw_('select', '선택', '도형을 고르거나 끌어 움직입니다. 보라색(미정)만 움직입니다.', { hot: 'Esc' })}</Group>
+        <Group name="작성">{draw_('line', '선', '꼭짓점을 이어 그립니다. 시작점에서 끝내야 덩어리로 만들 수 있습니다.', { hot: 'L' })}
+          {draw_('circle', '원', '중심을 찍고 바깥으로 벌립니다.', { hot: 'C' })}{draw_('rect', '직사각형', '마주 보는 두 모서리를 찍습니다.', { hot: 'R' })}
+          <Stack>{showAll && draw_('rectC', '중심 사각형', '한가운데를 먼저 찍습니다. 원점을 가운데로 두고 싶을 때 씁니다.', { small: true })}{draw_('slot', '슬롯', '양 끝이 둥근 긴 구멍 모양입니다.', { small: true })}
+            {draw_('poly', '폴리곤', '육각형 같은 정다각형입니다. 변의 수를 바꿀 수 있습니다.', { small: true })}</Stack>
+          {showAll && <Stack>{draw_('arcT', '접선 호', '이미 그린 선의 끝에서 매끄럽게 이어지는 호를 그립니다.', { small: true, hot: 'A' })}{draw_('arc3', '3점 호', '시작점, 끝점, 지나는 점으로 그립니다.', { small: true })}{draw_('arcC', '중심 호', '중심, 시작점, 끝점으로 그립니다.', { small: true })}</Stack>}
+          {showAll && draw_('project', '형상 투영', '이미 만든 몸체의 모서리를 스케치 선으로 가져옵니다. 치수의 기준으로 쓰기 좋습니다.')}</Group>
+        <Group name="치수">{draw_('dim', '치수', '길이, 거리, 각도, 지름을 숫자로 정합니다. 선이나 원을 고르고 숫자를 놓을 자리를 클릭하세요.', { hot: 'D' })}</Group>
+        {showAll ? <><Group name="구속조건"><div className="cons-grid">{(['co', 'col', 'conc', 'fix', 'par', 'perp', 'hor', 'ver', 'tan', 'sym', 'eq', 'mid'] as GeoType[]).map((t) => <span key={t}>{con_(t)}</span>)}</div></Group>
+          <Group name="수정"><Stack>{draw_('trim', '자르기', '만나는 선까지 남는 토막을 지웁니다.', { small: true, hot: 'T' })}{draw_('extend', '연장', '선을 다음 선까지 늘립니다.', { small: true })}{draw_('offset', '간격띄우기', '모양 전체를 같은 거리만큼 띄운 사본을 만듭니다.', { small: true, hot: 'O' })}</Stack>
+            <Stack>{tool_('round', '모깎기', '두 선이 만나는 꼭짓점을 둥글게 합니다.', () => setTool('round'), { small: true, active: tool === 'round', hot: 'F' })}{tool_('mirror2', '대칭', '고른 선을 기준선 건너편에 복사합니다.', () => setTool('mirror2'), { small: true, active: tool === 'mirror2' })}{tool_('aux', '보조선', '고른 선을 보조선(점선)으로 바꿉니다. 보조선은 돌출에서 빠집니다.', toggleAux, { small: true, hot: 'X' })}</Stack></Group>
+          <Group name="보기"><Stack>{tool_('marks', '구속 기호', '걸려 있는 구속을 모두 보여 줍니다.', () => setAllMarks(!allMarks), { small: true, active: allMarks, hot: 'F8' })}{tool_('dofs', '자유도', '아직 움직일 수 있는 방향을 화살표로 보여 줍니다.', () => setArrows(!arrows), { small: true, active: arrows })}</Stack></Group></>
+          : <Group name="더 보기">{tool_('more', '기능 펼치기', '구속조건, 자르기, 호, 투영 같은 나머지 도구를 보여 줍니다.', () => { setMore(true); save('dd.more', true) })}</Group>}
+        <Group name="눈금"><label className="snap">눈금 맞춤<select value={snap} onChange={(e) => setSnap(Number(e.target.value))}><option value={5}>5 mm</option><option value={1}>1 mm</option><option value={0.5}>0.5 mm</option><option value={0}>끄기</option></select></label></Group>
         <Group name="종료">{tool_('finish', '스케치 마무리', '그림을 끝내고 3D 모형으로 돌아갑니다.', finishSketch)}</Group>
       </div> : <div className="ribbon" role="toolbar" aria-label="모형 도구">
-        <Group name="스케치">{tool_('sketch', '2D 스케치', '평면이나 몸체의 평평한 면에 그림을 그리기 시작합니다. 모든 모양의 출발점입니다.', clickSketch, { active: choosing, hot: 'S' })}</Group>
+        <Group name="스케치">{tool_('sketch', '2D 스케치', '평면이나 몸체의 평평한 면에 그림을 그리기 시작합니다. 모든 모양의 출발점입니다.', clickSketch, { active: choosing === 'sketch', hot: 'S' })}</Group>
         <Group name="작성">{tool_('extrude', '돌출', '그림에 두께를 줘서 덩어리로 만듭니다.', () => addFeature('extrude'), { hot: 'E' })}
           {tool_('revolve', '회전', '반쪽 단면을 축 둘레로 돌려 둥근 부품을 만듭니다.', () => addFeature('revolve'), { hot: 'R' })}
-          {tool_('cut', '잘라내기', '그림 모양대로 몸체를 파냅니다. Inventor에서는 돌출 안의 [잘라내기] 선택입니다.', () => addFeature('cut'))}</Group>
-        {showAll ? <><Group name="수정">{tool_('fillet', '모깎기', '모서리를 둥글게 깎습니다. 3D에서 모서리를 먼저 클릭하면 그것만 깎습니다.', () => addEdge('fillet'), { hot: 'F' })}
+          {tool_('cut', '잘라내기', '그림 모양대로 몸체를 파냅니다. Inventor에서는 돌출 안의 [잘라내기] 선택입니다.', () => addFeature('cut'))}
+          {showAll && <Stack>{tool_('sweep', '스윕', '단면이 경로를 따라가며 만드는 모양입니다. 굽은 손잡이나 파이프에 씁니다.', () => addTwo('sweep'), { small: true })}{tool_('loft', '로프트', '떨어진 두 단면을 이어 모양이 점점 변하는 덩어리를 만듭니다.', () => addTwo('loft'), { small: true })}</Stack>}</Group>
+        {showAll ? <><Group name="수정">{tool_('hole', '구멍', '면을 클릭한 자리에 바로 구멍을 뚫습니다. 볼트 규격, 자리파기, 나사 구멍을 고를 수 있습니다.', addHole, { hot: 'H' })}
+          {tool_('fillet', '모깎기', '모서리를 둥글게 깎습니다. 3D에서 모서리를 먼저 클릭하면 그것만 깎습니다.', () => addEdge('fillet'), { hot: 'F' })}
           {tool_('chamfer', '모따기', '모서리를 비스듬히 깎습니다.', () => addEdge('chamfer'))}
-          {tool_('hole', '구멍', '면을 클릭한 자리에 바로 구멍을 뚫습니다. 볼트 머리가 들어갈 자리파기도 됩니다.', addHole, { hot: 'H' })}
           {tool_('shell', '쉘', '속을 파내 일정한 두께의 껍데기로 만듭니다. 컵이나 상자에 씁니다.', addShell)}</Group>
+          <Group name="작업 피처">{tool_('plane', '작업평면', '면이나 원점 평면에서 떨어진 곳에 새 그림판을 만듭니다.', clickPlane, { active: choosing === 'plane' })}</Group>
           <Group name="패턴"><Stack>{tool_('rectPattern', '직사각형 패턴', '작업을 일정한 간격으로 가로세로 복사합니다.', () => addCopy('rect'), { small: true })}
             {tool_('circPattern', '원형 패턴', '작업을 중심 둘레로 같은 각도마다 복사합니다.', () => addCopy('circ'), { small: true })}
             {tool_('mirror', '미러', '거울에 비친 것처럼 반대쪽에 복사합니다.', () => addCopy('mirror'), { small: true })}</Stack></Group></>
-          : <Group name="더 보기">{tool_('more', '기능 펼치기', '모깎기, 모따기, 구멍, 쉘, 패턴, 미러를 보여 줍니다.', () => { setMore(true); save('dd.more', true) })}</Group>}
+          : <Group name="더 보기">{tool_('more', '기능 펼치기', '모깎기, 모따기, 구멍, 쉘, 스윕, 작업평면, 패턴, 미러를 보여 줍니다.', () => { setMore(true); save('dd.more', true) })}</Group>}
         <Group name="검사">{task && tool_('submit', '채점', '정답과 크기, 부피, 위치를 비교합니다.', submit)}
           <Stack>{tool_('drawing', '도면', '정면, 위, 오른쪽에서 본 그림을 봅니다. 다시 누르면 닫힙니다.', openSheet, { small: true, active: !!sheet })}
-            {task && tool_('ghost', '정답 겹치기', '정답을 주황색으로 겹쳐 봅니다.', toggleGhost, { small: true, active: showGhost })}</Stack></Group>
+            {task && tool_('ghost', '정답 겹치기', '정답을 주황색으로 겹쳐 봅니다.', toggleGhost, { small: true, active: showGhost })}</Stack>
+          <Stack>{tool_('measure', '측정', '면과 모서리를 클릭해 길이, 지름, 거리, 각도를 잽니다.', toggleMeasure, { small: true, active: !!meas, hot: 'M' })}{tool_('section', '단면 보기', '부품을 잘라 속을 들여다봅니다. 부품 자체는 바뀌지 않습니다.', toggleCut, { small: true, active: !!cut })}{showAll && tool_('param', '매개변수', '숫자에 이름을 붙이고 식으로 연결합니다.', () => setDialog('params'), { small: true })}</Stack></Group>
       </div>}
     </header>
 
     <aside className="left">
       <section className="browser"><h2>모형</h2>
         <div className="node root"><Icon n="part" s={18} />{title.replace(/^\d+\. /, '')}</div>
-        <details className="origin"><summary>원점</summary>{(Object.keys(FRAMES) as PlaneName[]).map((p) => <button key={p} className="node" title="이 평면에 스케치 시작" disabled={!!sketch} onClick={() => openSketch(p)}><Icon n="plane" s={17} />{p} 평면</button>)}</details>
-        <ol className="tree">{doc.filter((f) => !owner.has(f.id)).map((f) => <li key={f.id}>{node(f)}{(() => { const k = (f.type === 'extrude' || f.type === 'revolve') && owner.get(f.sketchId) === f.id && doc.find((q) => q.id === f.sketchId)
-          return k && <ol><li>{node(k)}</li></ol> })()}</li>)}</ol>
-        <div className="node endmark"><Icon n="end" s={14} />부품 끝</div></section>
+        <details className="origin"><summary>원점</summary>{(Object.keys(FRAMES) as PlaneName[]).map((p) => <button key={p} className="node" title="이 평면에 스케치 시작" disabled={!!sketch} onClick={() => openSketch({ plane: p, offset: 0, dir: 1 })}><Icon n="plane" s={17} />{p} 평면</button>)}</details>
+        <ol className="tree">{tree.map((f) => f.type === 'end' ? <li key={f.id}><button className="node endmark live" title="아래 작업까지 모두 다시 봅니다" onClick={() => rollTo(null)}><Icon n="end" s={14} />부품 끝<small>모두 보기</small></button></li>
+          : <li key={f.id}>{node(f)}{(() => { const k = doc.filter((q) => owner.get(q.id) === f.id); return k.length > 0 && <ol>{k.map((q) => <li key={q.id}>{node(q)}</li>)}</ol> })()}</li>)}</ol>
+        {endAt < 0 && <div className="node endmark"><Icon n="end" s={14} />부품 끝</div>}</section>
       <section className="props"><div className="ptab">특성</div>{panel()}</section>
     </aside>
 
     <main>
-      <Viewer mesh={built.mesh} ghost={showGhost ? target : null} sketches={looseSketches} picked={picked} fitKey={taskId} grow={grow} edges={pickedEdges}
-        onEdge={choosing ? undefined : (m) => { setPicked(null); setSelId(null); const n = edges.some((q) => q.join() === m.join()) ? edges.filter((q) => q.join() !== m.join()) : [...edges, m]; setEdges(n); setNote(n.length ? `모서리 ${n.length}개를 골랐습니다. 더 고르거나 [모깎기], [모따기]를 누르세요.` : ''); if (n.length && !showAll) setMore(true) }}
-        onPick={(f, why) => { setPicked(f); setEdges([]); if (f) { if (choosing) openSketch(f.plane, f.offset, f.dir); else { setSelId(null); if (!showAll) setMore(true); setNote('면을 골랐습니다. [2D 스케치]로 이 면에 그리거나, [구멍]으로 이 자리에 뚫거나, [쉘]로 이 면을 열 수 있습니다.') } } else setNote(why === 'curved' ? '둥근 면에는 스케치할 수 없습니다. 평평한 면을 고르세요.' : why === 'slanted' ? '기울어진 면은 아직 지원하지 않습니다.' : '') }} />
-      {sketch && <Sketcher sketch={sketch} mesh={built.mesh} tool={tool} snap={snap} selected={entId} onSelect={setEntId}
-        onAdd={(e, rep) => { patch(sketch.id, { entities: [...sketch.entities.filter((q) => q.id !== rep), e] }); setEntId(e.id); record('entity.add', { kind: e.kind, closed: e.kind !== 'line' || e.closed }) }}
-        onChange={(e) => patch(sketch.id, { entities: sketch.entities.map((q) => (q.id === e.id ? e : q)) }, `move${e.id}`)} onIdleEsc={() => setTool('select')} onStuck={() => setNote('모든 치수가 확정되어 움직이지 않습니다. 왼쪽 특성 창의 치수 옆 [풀기]를 누르면 다시 움직일 수 있습니다.')} />}
-      {sketch && <p className="tip">{tool === 'line' ? '클릭으로 꼭짓점을 잇고 시작점에서 닫기 · 숫자+Enter로 길이 지정 · Esc로 끝내기' : tool === 'rect' ? '두 모서리를 클릭 · 60,40+Enter로 크기 지정' : tool === 'circle' ? '중심을 클릭하고 바깥으로 · 16+Enter로 지름 지정' : tool === 'poly' ? '중심을 클릭하고 바깥으로 · 24+Enter로 맞변 거리 지정' : tool === 'slot' ? '중심을 클릭하고 긴 쪽으로 · 30+Enter로 중심 거리 지정' : '보라색 도형이나 점을 끌어 움직이기 · 치수를 클릭해 숫자 넣기 · 휠 누르고 끌면 화면 이동'}</p>}
+      <Viewer mesh={cut && cutMesh ? cutMesh : built.mesh} cap={cut && cutMesh ? cap : null} ghost={showGhost ? target : null} sketches={looseSketches} picked={picked} fitKey={taskId} grow={grow} edges={pickedEdges} planes={planes} onPlane={choosing ? (p) => choose(p.ref) : undefined}
+        picks={meas ?? undefined} onMeasure={meas && !cut ? (p) => setMeas(p ? (meas.length === 1 && !(meas[0].kind === p.kind && meas[0].i === p.i) ? [...meas, p] : [p]) : []) : undefined} com={com && built.metrics ? built.metrics.com : null}
+        handle={handle} onHandle={(v) => sel && patch(sel.id, { distance: sel.type === 'extrude' && sel.mid ? v * 2 : v } as Partial<Feature>, 'dist')} onMenu={(x, y) => setMenu({ x, y, items: viewMenu() })}
+        onEdge={choosing || asking || cut ? undefined : (m) => { setPicked(null); setSelId(null); const n = edges.some((q) => q.join() === m.join()) ? edges.filter((q) => q.join() !== m.join()) : [...edges, m]; setEdges(n); setNote(n.length ? `모서리 ${n.length}개를 골랐습니다. 더 고르거나 [모깎기], [모따기]를 누르세요.` : ''); if (n.length && !showAll) setMore(true) }}
+        onPick={(f, why) => {
+          if (cut) return setNote('단면을 보는 동안에는 면을 고를 수 없습니다. [단면 보기]를 다시 눌러 끝내세요.')
+          if (asking && f) { const q = doc.find((k) => k.id === asking), s = q && 'sketchId' in q ? doc.find((k) => k.id === q.sketchId) : null
+            if (isSketch(s ?? null) && ((s as SketchFeature).plane !== f.plane || Math.abs((s as SketchFeature).offset - f.offset) < 1e-6)) return setNote(ERRORS.TO_BAD)
+            const i = doc.findIndex((k) => k.id === asking); patch(asking, { to: linkOf(doc.slice(0, i), { plane: f.plane, offset: f.offset, dir: f.dir }), mid: false, back: undefined } as Partial<Feature>); setAsking(null); record('extrude.to'); return }
+          setPicked(f); setEdges([])
+          if (f) { if (choosing) choose(f); else { setSelId(null); if (!showAll) setMore(true); setNote('면을 골랐습니다. [2D 스케치]로 이 면에 그리거나, [구멍]으로 이 자리에 뚫거나, [쉘]로 이 면을 열 수 있습니다.') } }
+          else setNote(why === 'curved' ? '둥근 면에는 스케치할 수 없습니다. 평평한 면을 고르세요.' : why === 'slanted' ? '기울어진 면은 아직 지원하지 않습니다.' : '')
+        }} />
+      {sketch && <Sketcher sketch={sketch} mesh={backMesh} before={before} tool={tool} snap={snap} sides={sides} sel={ents} onSel={setEnts} warn={warn} allMarks={allMarks} arrows={arrows} newName={() => { const h = names(doc); let i = 0; while (Object.hasOwn(h, `d${i}`)) i++; return `d${i}` }}
+        onGeo={onGeo} onDim={onDim} say={say} onIdleEsc={() => { if (tool === 'select') setEnts([]); setTool('select') }} onMenu={(x, y) => setMenu({ x, y, items: sketchMenu() })} />}
+      {sketch && <p className="tip">{tool.startsWith('k:') ? `[${CON[tool.slice(2) as GeoType].name}] ${CON[tool.slice(2) as GeoType].pick}` : TIPS[tool]}{tool === 'poly' && <label> · 변 <input type="number" aria-label="그릴 변의 수" min={3} max={24} value={sides} onChange={(e) => setSides(Math.min(24, Math.max(3, Math.round(Number(e.target.value)) || 3)))} /></label>}</p>}
+      {meas && !sketch && <section className="float" data-testid="measured"><header><b>측정</b><button className="link" onClick={() => setMeas(null)}>닫기</button></header>{cut ? <p>단면을 보는 동안에는 잴 수 없습니다.</p> : measured.length ? <dl>{measured.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl> : <p>면이나 모서리를 클릭하세요. 하나 더 클릭하면 둘 사이의 거리와 각도를 잽니다.</p>}</section>}
+      {cut && c && !sketch && <section className="float" data-testid="cutter"><header><b>단면 보기</b><button className="link" onClick={() => setCut(null)}>닫기</button></header>
+        <label>자르는 방향<select aria-label="자르는 방향" value={cut.plane} onChange={(e) => { const p = e.target.value as PlaneName, N = FRAMES[p].n, m = built.metrics!; setCut({ plane: p, flip: false, at: N.reduce((n, v, i) => n + v * (m.min[i] + m.size[i] / 2), 0) }) }}><option value="XZ">앞에서</option><option value="YZ">옆에서</option><option value="XY">위에서</option></select></label>
+        <input type="range" aria-label="자르는 위치" min={c.lo + 0.01} max={c.hi - 0.01} step={(c.hi - c.lo) / 200} value={cut.at} onChange={(e) => setCut({ ...cut, at: Number(e.target.value) })} /><button onClick={() => setCut({ ...cut, flip: !cut.flip })}>반대쪽 보기</button></section>}
       {sheet && <DrawingSheet v={sheet} dims={task?.dims ?? []} onClose={() => setSheet(null)} />}
       {busy && <span className="busy">계산 중</span>}
-      {note && <div className={graded ? 'note up' : 'note'} role="status">{note}<button className="link" onClick={() => setNote('')}>닫기</button></div>}
+      {note && <div className={graded ? 'note up' : 'note'} role="status">{note}<button className="link" onClick={() => { setNote(''); setWarn([]) }}>닫기</button></div>}
       {graded && <div key={shown.current} data-n={shown.current} className={`result ${graded.result.pass ? 'pass' : 'fail'}`} role="status" data-testid="result">
         <b>{graded.from === 'step' ? (graded.result.pass ? '올린 STEP 파일이 정답과 같습니다' : '올린 STEP 파일이 정답과 다릅니다') : graded.result.pass ? '통과했습니다' : '아직 다릅니다'}</b>
-        {graded.result.pass ? <p>크기, 부피, 겉넓이, 위치가 모두 맞습니다.{graded.from === 'app' && guide && steps.length > 0 && ' 다음에는 단계 안내를 끄고 해 보세요.'}{graded.from === 'app' && loose.length > 0 && ` 다만 ${loose.map(([n]) => n).join(', ')}에 확정하지 않은 치수가 있습니다. 실무에서는 모두 검은색으로 만들고 끝냅니다.`}</p> : gradeLines(graded.result).map((l) => <p key={l}>{l}</p>)}
+        {graded.result.pass ? <p>크기, 부피, 겉넓이, 위치가 모두 맞습니다.{graded.from === 'app' && guide && steps.length > 0 && ' 다음에는 단계 안내를 끄고 해 보세요.'}{graded.from === 'app' && loose.length > 0 && ` 다만 ${loose.join(', ')}에 확정하지 않은 치수가 있습니다. 실무에서는 모두 검은색으로 만들고 끝냅니다.`}</p> : gradeLines(graded.result).map((l) => <p key={l}>{l}</p>)}
         <div>{graded.result.pass && graded.from === 'app' && nextTask && <button className="primary" onClick={() => switchTask(nextTask.id)}>다음 과제</button>}<button className="link" onClick={() => setGraded(null)}>닫기</button></div></div>}
     </main>
 
@@ -453,12 +544,15 @@ export function App() {
         <div className="target">{target && <Viewer mini mesh={target} fitKey={task.id} />}</div>
         <ul className="dims">{task.dims.map((d) => <li key={d}>{d}</li>)}</ul>
         {steps.length > 0 && <label className="check"><input type="checkbox" checked={guide} onChange={(e) => { setGuide(e.target.checked); save('dd.guide', e.target.checked); record('guide', e.target.checked) }} />단계 안내 보기</label>}
-        {guide && steps.length > 0 && <ol className="steps">{steps.map((s, i) => <li key={i} className={i < at ? 'done' : i === at ? 'now' : ''}>{i === at ? <>{s.text}<small>Inventor: {s.inventor}</small></> : s.inventor}</li>)}</ol>}
+        {guide && steps.length > 0 && <ol className="steps">{steps.map((s, i) => <li key={i} className={i < now ? 'done' : i === now ? 'now' : ''}>{i === now ? <>{s.text}<small>Inventor: {s.inventor}</small></> : s.inventor}</li>)}</ol>}
         {hints > 0 && <ul className="hints">{task.hints.slice(0, hints).map((h) => <li key={h}>{h}</li>)}</ul>}
         {hints < task.hints.length && <button className="link" onClick={() => { setHints(hints + 1); record('hint', hints + 1) }}>힌트 보기 ({hints}/{task.hints.length})</button>}
       </> : <p className="goal">과제 없이 마음대로 만들어 보세요. 만든 부품은 STEP으로 저장해 Inventor에서 열 수 있습니다.</p>}
     </aside>
 
-    <footer><span>휠 누르고 끌기: 화면 이동 · 왼쪽 버튼 끌기: 회전 · 휠: 확대 · 작업은 이 브라우저에만 저장됩니다</span></footer>
+    <footer><span>{sketch ? `${sketch.name}${ents.length ? ` · ${ents.filter((e) => look(sketch.geo).has(e) || sketch.geo.con.some((k) => k.id === e)).length}개 고름` : ''}` : sel ? sel.name : '왼쪽 버튼 끌기: 회전 · 휠 누르고 끌기: 이동 · 휠: 확대 · 작업은 이 브라우저에만 저장됩니다'}</span><b data-testid="status" className={st?.dof ? 'free' : ''}>{st ? (st.dof ? `치수 ${st.dof}개 필요` : sketch!.geo.cur.length ? '완전 구속' : '빈 스케치') : built.errors.length ? `문제 ${built.errors.length}개` : '준비됨'}</b></footer>
+    {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
+    {dialog === 'params' && <Params doc={doc} bad={built.errors.filter((e) => e.code === 'EXPR_BAD').map((e) => e.featureId)} onDoc={(d, k) => commit(d, k && `param${k}`)} onClose={() => setDialog(null)} />}
+    {dialog === 'help' && <Help onClose={() => setDialog(null)} />}
   </div>
 }

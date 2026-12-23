@@ -6,10 +6,12 @@ export type StepNeed =
   | { draw: Entity['kind']; count: number }
   | { feature: 'extrude' | 'revolve'; op: 'add' | 'cut'; count: number }
   | { made: 'pattern' | 'mirror' | 'fillet' | 'chamfer' }
+  | { when: (doc: Doc) => boolean }
   | { submit: true }
 export type Step = { text: string; inventor: string; need: StepNeed; button: string }
 export type Task = {
   id: string; level: '기본' | '중급' | '심화'; title: string; goal: string; concept: string; dims: string[]; answer: Doc; steps: Step[]; hints: string[]
+  /** 처음부터 주어지는 부품 (설계 변경 과제) */ start?: Doc
 }
 
 const sk = (id: string, plane: PlaneName, offset: number, entities: Entity[]): Feature =>
@@ -22,6 +24,13 @@ const ext = (id: string, sketchId: string, distance: number, op: 'add' | 'cut' =
 
 const pat = (id: string, targetId: string, p: Partial<PatternFeature>): Feature =>
   ({ id, type: 'pattern', name: id, targetId, kind: 'rect', nx: 1, dx: 0, ny: 1, dy: 0, n: 1, angle: 360, cu: 0, cv: 0, ...p })
+/** 크기가 다른 두 원을 접선으로 이은 링크 */
+const link = (R: number, r: number, d: number, h1: number, h2: number): Feature => {
+  const s = (R - r) / d, c = Math.sqrt(1 - s * s), p = (id: string, x: number, k: number, up: number) => ({ id, x: x + k * s, y: up * k * c })
+  return { id: 's1', type: 'sketch', name: 's1', plane: 'XY', offset: 0, dir: 1, geo: {
+    pts: [{ id: 'o', x: 0, y: 0 }, { id: 'q', x: d, y: 0 }, p('a', 0, R, 1), p('b', 0, R, -1), p('e', d, r, -1), p('f', d, r, 1)],
+    cur: [{ id: 'A', kind: 'arc', c: 'o', a: 'a', b: 'b' }, { id: 'L1', kind: 'line', a: 'b', b: 'e' }, { id: 'B', kind: 'arc', c: 'q', a: 'e', b: 'f' }, { id: 'L2', kind: 'line', a: 'f', b: 'a' }, { id: 'h', kind: 'circle', c: 'o', r: h1 / 2 }, { id: 'i', kind: 'circle', c: 'q', r: h2 / 2 }], con: [] } }
+}
 const SUBMIT: Step = { text: '[채점]을 눌러 확인하세요.', inventor: '검사 · 측정', need: { submit: true }, button: 'submit' }
 
 export const TASKS: Task[] = [
@@ -140,7 +149,38 @@ export const TASKS: Task[] = [
     hints: ['맞변 거리는 마주 보는 두 변 사이의 거리이고, 스패너 크기와 같습니다.', '스케치 안쪽에 그린 도형은 돌출하면 구멍이 됩니다.'],
   },
   {
-    id: 'flange', level: '심화', title: '10. 플랜지', concept: '지금까지 배운 것 모두',
+    id: 'link', level: '중급', title: '10. 연결 링크', concept: '접선 구속',
+    goal: '크기가 다른 두 원을 매끄러운 직선으로 이어 링크를 만드세요. 접점의 좌표는 계산하지 않아도 됩니다.',
+    dims: ['왼쪽 둥근 끝 지름 40, 구멍 지름 16', '오른쪽 둥근 끝 지름 24, 구멍 지름 10', '두 중심 사이 거리 60', '두 원을 잇는 직선 2개: 원과 접선', '두께 10'],
+    answer: [link(20, 12, 60, 16, 10), ext('e1', 's1', 10)],
+    steps: [
+      { text: '윗면(XY)에서 원점에 지름 40 원, (60, 0)에 지름 24 원을 그리세요. 두 번째 원은 빨간 축 위에 중심을 찍고 [중심 X]에 60을 넣으면 됩니다.', inventor: '원 · 치수', need: { draw: 'circle', count: 2 }, button: 'circle' },
+      { text: '[선]으로 큰 원의 위쪽 테두리에서 작은 원의 위쪽 테두리까지 이으세요. 아래쪽도 하나 더 그립니다. 대충 이어도 됩니다.', inventor: '선', need: { when: (d) => d.some((f) => f.type === 'sketch' && f.geo?.cur.filter((c) => c.kind === 'line' && !c.aux).length >= 2) }, button: 'line' },
+      { text: '구속조건 [접선]을 누르고 선과 원을 차례로 클릭하세요. 선마다 양쪽 원에 한 번씩, 모두 네 번입니다. 선이 돌아가 원에 매끄럽게 붙습니다.', inventor: '접선 구속', need: { when: (d) => d.some((f) => f.type === 'sketch' && f.geo?.con.filter((c) => c.type === 'tan').length >= 4) }, button: 'k:tan' },
+      { text: '같은 중심에 구멍이 될 지름 16, 지름 10 원을 그린 뒤 10만큼 돌출하세요.', inventor: '원 · 돌출', need: { feature: 'extrude', op: 'add', count: 1 }, button: 'extrude' }, SUBMIT,
+    ],
+    hints: ['접선은 선과 원이 꺾이지 않고 한 점에서만 닿는 상태입니다.', '원 안쪽에 남은 선은 지우지 않아도 돌출할 때 하나로 합쳐집니다.'],
+  },
+  {
+    id: 'edit', level: '중급', title: '11. 설계 변경', concept: '치수 고치기 · 따라 바뀌는 모형',
+    goal: '이미 만든 판의 주문이 바뀌었습니다. 새로 그리지 말고 치수만 고쳐서 맞추세요.',
+    dims: ['가로 80 → 120', '두께 10 → 15', '가운데 구멍 지름 16: 여전히 한가운데', '네 귀퉁이 구멍 지름 8: 여전히 가장자리에서 10'],
+    start: [
+      { id: 's1', type: 'sketch', name: '스케치1', plane: 'XY', offset: 0, dir: 1, geo: undefined!, entities: [{ id: 'r', kind: 'rect', x: 0, y: 0, w: 80, h: 50, fix: { w: true, h: true, x: true, y: true } }] }, { ...ext('e1', 's1', 10), name: '돌출1' },
+      { id: 's2', type: 'sketch', name: '스케치2', plane: 'XY', offset: 10, dir: 1, link: { f: 'e1', side: 'end' }, geo: { pts: [{ id: 'a', x: 0, y: 0, fixed: true, src: ['s1', 'p0'] }, { id: 'b', x: 80, y: 50, fixed: true, src: ['s1', 'p2'] }, { id: 'm', x: 40, y: 25 }], cur: [{ id: 'dg', kind: 'line', a: 'a', b: 'b', aux: true, proj: true }, { id: 'c', kind: 'circle', c: 'm', r: 8 }], con: [{ id: 'k1', type: 'mid', refs: ['m', 'dg'] }, { id: 'k2', type: 'dia', refs: ['c'], v: 16 }] } }, { ...ext('e2', 's2', 10, 'cut', true), name: '가운데 구멍' },
+      { id: 's3', type: 'sketch', name: '스케치3', plane: 'XY', offset: 10, dir: 1, link: { f: 'e1', side: 'end' }, geo: undefined!, entities: [{ id: 'c', kind: 'circle', cx: 10, cy: 10, d: 8, fix: { cx: true, cy: true, d: true } }] }, { ...ext('e3', 's3', 10, 'cut', true), name: '귀퉁이 구멍' },
+      { ...pat('p1', 'e3', { nx: 2, dx: 60, ny: 2, dy: 30 }), name: '직사각형패턴1' },
+    ],
+    answer: [sk('s1', 'XY', 0, [rect(0, 0, 120, 50)]), ext('e1', 's1', 15), sk('s2', 'XY', 0, [circ(60, 25, 16), circ(10, 10, 8), circ(110, 10, 8), circ(10, 40, 8), circ(110, 40, 8)]), ext('e2', 's2', 10, 'cut', true)],
+    steps: [
+      { text: '모형 트리에서 [돌출1] 아래의 [스케치1]을 두 번 클릭해 열고, 가로 80을 120으로 고친 뒤 마무리하세요. 가운데 구멍이 저절로 따라옵니다.', inventor: '스케치 편집 · 치수 수정', need: { when: (d) => d.some((f) => f.type === 'sketch' && f.geo?.con.some((c) => Math.abs((c.v ?? 0) - 120) < 1e-6)) }, button: 'finish' },
+      { text: '트리에서 [돌출1]을 누르고 거리를 15로 고치세요.', inventor: '피처 편집', need: { when: (d) => d.some((f) => f.type === 'extrude' && Math.abs(f.distance - 15) < 1e-6) }, button: '' },
+      { text: '오른쪽 구멍 두 개가 안쪽에 남았습니다. [직사각형패턴1]의 가로 간격을 100으로 고치세요.', inventor: '패턴 편집', need: { when: (d) => d.some((f) => f.type === 'pattern' && Math.abs(f.dx - 100) < 1e-6) }, button: '' }, SUBMIT,
+    ],
+    hints: ['가운데 구멍은 판의 대각선 한가운데에 묶어 두었기 때문에 판이 커져도 따라갑니다. 이런 것을 설계 의도라고 합니다.', '간격은 가로 120에서 양쪽 가장자리 10씩을 뺀 100입니다. 패턴 간격에 식을 넣으면 이것도 저절로 바뀝니다.'],
+  },
+  {
+    id: 'flange', level: '심화', title: '12. 플랜지', concept: '지금까지 배운 것 모두',
     goal: '도면만 보고 혼자 만들어 보세요. 같은 부품을 Inventor로도 만들어 STEP으로 비교할 수 있습니다.',
     dims: ['판 80 × 60 × 12', '가운데 원기둥: 지름 40, 판 위로 20', '가운데 관통 구멍: 지름 20', '네 모서리 관통 구멍: 지름 8, 가장자리에서 10'],
     answer: [
@@ -152,7 +192,7 @@ export const TASKS: Task[] = [
     hints: ['큰 덩어리부터: 판 → 원기둥 → 구멍 순서가 편합니다.', '구멍 5개는 스케치 하나에 모두 그려 한 번에 관통할 수 있습니다.'],
   },
   {
-    id: 'pillow', level: '심화', title: '11. 베어링 받침대', concept: '도면 읽기 · 겹친 프로파일',
+    id: 'pillow', level: '심화', title: '13. 베어링 받침대', concept: '도면 읽기 · 겹친 프로파일',
     goal: '도면을 보고 혼자 만드세요. 어느 방향에서 그리면 쉬운지부터 정해 보세요.',
     dims: ['바닥판: 가로 120, 깊이 40, 높이 15', '기둥: 폭 50, 바닥판 가운데', '위쪽은 반지름 25로 둥글고 그 중심 높이 50', '축 구멍 지름 25, 둥근 부분과 같은 중심', '바닥판 양쪽 관통 구멍 지름 10, 끝에서 15, 깊이 한가운데'],
     answer: [
@@ -163,7 +203,7 @@ export const TASKS: Task[] = [
     steps: [], hints: ['정면(XZ)에서 사각형 2개와 원 1개를 겹쳐 그리면 한 번에 돌출됩니다.', '정면 스케치를 돌출하면 앞쪽(Y가 작아지는 쪽)으로 나옵니다. 바닥 구멍의 Y 좌표가 음수가 됩니다.'],
   },
   {
-    id: 'pulley', level: '심화', title: '12. V벨트 풀리', concept: '회전 + 원형 패턴',
+    id: 'pulley', level: '심화', title: '14. V벨트 풀리', concept: '회전 + 원형 패턴',
     goal: '반쪽 단면을 회전하고, 무게를 줄이는 구멍 4개를 원형 패턴으로 뚫으세요.',
     dims: ['바깥 지름 80, 폭 30, 축 구멍 지름 20', 'V홈: 바깥에서 폭 14, 바닥에서 폭 6, 깊이 10, 폭의 한가운데', '구멍 지름 8, 4개, 중심이 놓이는 원의 지름 40'],
     answer: [
@@ -173,7 +213,7 @@ export const TASKS: Task[] = [
     steps: [], hints: ['단면 순서: (10,0) → (40,0) → (40,8) → (30,12) → (30,18) → (40,22) → (40,30) → (10,30).', '축 구멍을 따로 뚫지 말고, 단면을 회전축에서 10만큼 띄우면 됩니다.'],
   },
   {
-    id: 'rib', level: '심화', title: '13. 보강 브래킷', concept: '여러 평면에서 스케치',
+    id: 'rib', level: '심화', title: '15. 보강 브래킷', concept: '여러 평면에서 스케치',
     goal: 'ㄴ자 브래킷에 보강대와 볼트 구멍을 더하세요. 스케치 평면을 세 번 바꿔야 합니다.',
     dims: ['ㄴ자: 가로 80, 높이 60, 두께 10, 깊이 50', '보강대: 안쪽 모서리에서 가로 40, 높이 40인 직각삼각형', '보강대 두께 10, 깊이 한가운데', '바닥 구멍 지름 10, 2개: 오른쪽 끝에서 15, 앞뒤 가장자리에서 12.5'],
     answer: [
@@ -182,5 +222,14 @@ export const TASKS: Task[] = [
       sk('s3', 'XY', 10, [circ(65, -12.5, 10)]), ext('e3', 's3', 1, 'cut', true), pat('p1', 'e3', { ny: 2, dy: -25 }),
     ],
     steps: [], hints: ['정면 스케치의 [평면 위치]를 20으로 바꾸면 깊이 20인 곳에 그린 것이 됩니다.', '보강대는 깊이 50의 한가운데 10이므로 20에서 30까지입니다.'],
+  },
+  {
+    id: 'pipe', level: '심화', title: '16. 굽은 손잡이', concept: '스윕 · 접선 호',
+    goal: '둥근 단면이 굽은 길을 따라가게 해서 손잡이를 만드세요. 스케치가 두 개 필요합니다.',
+    dims: ['단면: 지름 12 원', '길: 위로 40, 반지름 20으로 90도 꺾어서, 옆으로 40', '전체 높이 66, 전체 가로 66'],
+    answer: [sk('s1', 'XY', 0, [circ(0, 0, 12)]),
+      { id: 's2', type: 'sketch', name: 's2', plane: 'XZ', offset: 0, dir: 1, geo: { pts: [['a', 0, 0], ['b', 0, 40], ['m', 20, 40], ['c', 20, 60], ['d', 60, 60]].map(([id, x, y]) => ({ id: id as string, x: x as number, y: y as number })), cur: [{ id: 'l1', kind: 'line', a: 'a', b: 'b' }, { id: 'r', kind: 'arc', c: 'm', a: 'c', b: 'b' }, { id: 'l2', kind: 'line', a: 'c', b: 'd' }], con: [] } },
+      { id: 'w', type: 'sweep', name: 'w', sketchId: 's1', pathId: 's2', op: 'add' }],
+    steps: [], hints: ['바닥(XY)에 지름 12 원을, 정면(XZ)에 길을 그리세요. 길은 원점에서 출발합니다.', '길은 선으로 40만큼 올린 뒤 [A]를 눌러 호로 바꾸고 (20, 60)을 클릭하면 매끄럽게 이어집니다. 그다음 다시 선입니다.', '두 스케치를 마무리하고 [스윕]을 누르면 닫힌 쪽이 단면, 열린 쪽이 길이 됩니다.'],
   },
 ]

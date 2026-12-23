@@ -1,7 +1,7 @@
 import type { ErrorCode, GradeResult } from './types.ts'
 export const ERRORS: Record<ErrorCode, string> = {
   SKETCH_EMPTY: '스케치가 비어 있습니다. 스케치를 열어 도형을 그려 주세요.',
-  SKETCH_OPEN: '닫힌 영역이 없습니다. 스케치를 열어 빨간 동그라미로 표시된 끊긴 끝점을 이어 주세요.',
+  SKETCH_OPEN: '아직 닫히지 않았습니다. 빨간 동그라미로 표시된 끝점을 이어 주세요. (스윕의 경로로 쓸 선은 열린 채로 두어도 됩니다)',
   PICK_LOST: '고른 프로파일이 스케치에서 사라졌습니다. 특성 창에서 영역을 다시 고르세요.',
   PATH_BAD: '경로를 따라갈 수 없습니다. 경로 스케치에는 끊기지 않고 이어진 선 하나만 두고, 단면은 경로의 한쪽 끝에 그리세요.',
   LOFT_BAD: '두 단면을 이을 수 없습니다. 나란히 떨어진 두 평면에 구멍 없는 닫힌 모양을 하나씩 그리세요.',

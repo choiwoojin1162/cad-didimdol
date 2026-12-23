@@ -64,7 +64,9 @@ function compile(g: Geo): Sys {
       case 'tan': {
         const [l, o] = c0!.kind === 'line' ? [c0!, c1!] : c1!.kind === 'line' ? [c1!, c0!] : [null, null]
         const ptsOf = (c: Curve) => (c.kind === 'line' || c.kind === 'arc' ? [c.a, c.b] : [])
-        const share = ptsOf(c0!).find((p) => ptsOf(c1!).includes(p))
+        // 끝점을 같이 쓰거나, 선의 끝이 그 원 위에 붙어 있으면 그 점이 접점입니다
+        const touch = (p: string, c: Curve) => ptsOf(c).includes(p) || g.con.some((q) => q.type === 'on' && q.refs[0] === p && q.refs[1] === c.id)
+        const share = ptsOf(c0!).find((p) => touch(p, c1!)) ?? ptsOf(c1!).find((p) => touch(p, c0!))
         if (l && o && o.kind !== 'line') {
           // 끝점을 같이 쓰면 "반지름과 직각"으로 써야 기울기가 사라지지 않습니다
           if (share) E((V) => K * dot(dir(V, l), unit(sub(X(V, share), X(V, o.c)))))
@@ -173,9 +175,14 @@ export function setValue(g: Geo, id: string, v: number): Geo | null {
 export function drag(g: Geo, to: Record<string, Pt>, radius?: { id: string; r: number }): Geo {
   const S = compile(g), v = S.v.slice(), w = new Float64Array(S.n).fill(1)
   const pull = (i: number, x: number) => { if (i < S.n) { v[i] = x; w[i] = 0.02 } }
-  for (const [id, p] of Object.entries(to)) { const i = S.at.get(id); if (i !== undefined) { pull(i, p[0]); pull(i + 1, p[1]) } }
-  if (radius) pull(S.at.get(radius.id)!, radius.r)
-  if (!newton(S, v, w)) return g
+  // 한 번에는 손끝보다 조금 덜 따라오므로, 더 움직이지 않을 때까지 다시 당깁니다
+  for (let k = 0; k < 6; k++) {
+    const was = v.slice()
+    for (const [id, p] of Object.entries(to)) { const i = S.at.get(id); if (i !== undefined) { pull(i, p[0]); pull(i + 1, p[1]) } }
+    if (radius) pull(S.at.get(radius.id)!, radius.r)
+    if (!newton(S, v, w)) { if (!k) return g; v.set(was); break }
+    if (k && v.every((x, i) => Math.abs(x - was[i]) < 1e-7)) break
+  }
   const out = write(g, S, v)
   return sane(out, g) ? out : g
 }

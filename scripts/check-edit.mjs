@@ -52,6 +52,13 @@ const plate = shape(empty(), 'rect', [O, H(60, 40)], { typed: [60, 40] }).g, by 
 // 구속 도구
 { const a = segment(empty(), O, H(30, 4)), b = segment(a.g, H(0, 20), H(25, 28)); let g = b.g; const put = (t, s) => { const k = conFor(g, t, s); let r; for (const c of k) { r = join(g, c); if (r.ok) g = r.g } return r }
   put('hor', [a.id]); ok('수평', near(look(g).p(a.b)[1], 0)); put('par', [a.id, b.id]); ok('평행', near(look(g).p(b.a)[1], look(g).p(b.b)[1])); put('eq', [a.id, b.id]); ok('같은 길이', near(look(g).p(b.b)[0] - look(g).p(b.a)[0], look(g).p(a.b)[0])); const n = g.pts.length; put('co', [a.b, b.b]); ok('일치: 두 점이 하나로', g.pts.length === n - 1 && near(dof(g), dof(g))); const r = put('ver', [a.id]); ok('수평인 선에 수직은 모순, 얽힌 구속을 알려 줌', !r.ok && r.why === 'conflict' && r.with.some((i) => g.con.find((c) => c.id === i)?.type === 'hor'), JSON.stringify([r, g.con])); ok('고를 것이 모자라면 기다림', conFor(g, 'sym', [a.a]) === null) }
+// 링크: 원 두 개를 대충 이은 선에 접선 네 번
+{ let g = shape(empty(), 'circle', [O, H(20, 0)], { typed: [40] }).g; const A = g.cur[0].id; g = shape(g, 'circle', [H(60, 0, { cons: [['on', 'X']] }), H(72, 0)], { typed: [24] }).g; const B = g.cur[1].id, ls = []
+  for (const s of [1, -1]) { const r = segment(g, H(3, s * Math.sqrt(391), { cons: [['on', A]] }), H(62, s * Math.sqrt(140), { cons: [['on', B]] })); g = r.g; ls.push(r.id) }
+  for (const l of ls) for (const c of [A, B]) { const r = join(g, conFor(g, 'tan', [l, c])[0]); ok('접선 걸기', r.ok, r.why); if (r.ok) g = r.g }
+  g = setPos(g, look(g).c(B).c, true, 60); const want = regions(normalize(TASKS.find((t) => t.id === 'link').answer)[0].geo).regions.reduce((s, r) => s + r.area, 0); ok('링크 넓이가 정답과 같고 완전 구속', near(regions(g).regions.reduce((s, r) => s + r.area, 0), want, 0.01) && dof(g) === 0, `${regions(g).regions.reduce((s, r) => s + r.area, 0)} ${want} 자유도 ${dof(g)}`) }
+// 설계 변경 과제: 치수 셋만 고치면 정답
+{ const d = resolve(nameDims(normalize(TASKS.find((t) => t.id === 'edit').start))).doc, w = d[0].geo.con.find((c) => c.v === 80), e = resolve(setDimText(d, 's1', w.id, '120').doc).doc; ok('설계 변경: 가로를 고치면 가운데 구멍이 따라옴', near(look(e[2].geo).p('m')[0], 60) && dof(e[2].geo) === 0) }
 // 과제 정답을 모두 새 특성 칸으로 읽어도 모순이 없음
 { let n = 0; for (const t of TASKS) for (const f of normalize(t.answer)) if (f.type === 'sketch') { for (const it of items(f.geo)) { n++; if (it.fields.some((q) => !Number.isFinite(q.value))) ok(`${t.id} 칸 값`, false, JSON.stringify(it.fields.map((q) => [q.label, q.value]))) } } ok('과제 스케치의 도형 읽기', n > 25, `${n}개`) }
 

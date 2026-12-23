@@ -20,7 +20,10 @@ const want = { block: 48000, plate: 40000 - pi * 64 * 10, bracket: 900 * 30, sha
   mirror: 40000 + 2 * pi * 100 * 15, nut: (24 ** 2 * Math.sqrt(3) / 2 - pi * 49) * 12,
   pillow: (1800 + 50 * 35 + pi * 625 / 2 - pi * 156.25) * 40 - 2 * pi * 25 * 15,
   pulley: pi * ((1600 * 16 + 900 * 6 + 2 * 4 * (1600 + 1200 + 900) / 3) - 100 * 30) - 4 * pi * 16 * 30,
-  rib: 1300 * 50 + 800 * 10 - 2 * pi * 25 * 10 }
+  rib: 1300 * 50 + 800 * 10 - 2 * pi * 25 * 10,
+  // 접선 링크: 두 부채꼴 + 접선 아래 사다리꼴 둘 − 구멍
+  link: (() => { const b = Math.asin(8 / 60); return (200 * (pi + 2 * b) + 72 * (pi - 2 * b) + 32 * Math.sqrt(60 ** 2 - 64) - pi * 89) * 10 })(),
+  edit: (120 * 50 - pi * 64 - 4 * pi * 16) * 15, pipe: pi * 36 * (80 + 10 * pi) }
 for (const t of TASKS) {
   const { shape, errors } = mk(t.answer); const m = K.metrics(shape)
   ok(`${t.id} 부피 = 손계산`, !errors.length && near(m.volume, want[t.id]) && m.solids === 1, m.volume.toFixed(1))

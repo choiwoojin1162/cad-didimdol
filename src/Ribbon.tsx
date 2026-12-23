@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
 import { Icon } from './icons.tsx'
 
-export type ToolProps = { id: string; icon?: string; text: string; desc: string; hot?: string; small?: boolean; active?: boolean; off?: boolean; glow?: boolean; on: () => void }
-export function Tool({ id, icon, text, desc, hot, small, active, off, glow, on }: ToolProps) {
-  return <button data-testid={id} aria-label={text} className={`tool${small ? ' small' : ''}${active ? ' active' : ''}${glow ? ' glow' : ''}`} disabled={off} onClick={on}>
-    <Icon n={icon ?? id} s={small ? 20 : 32} /><span>{text}</span>
+export type ToolProps = { id: string; icon?: string; text: string; desc: string; hot?: string; small?: boolean; tiny?: boolean; active?: boolean; off?: boolean; glow?: boolean; on: () => void }
+export function Tool({ id, icon, text, desc, hot, small, tiny, active, off, glow, on }: ToolProps) {
+  return <button data-testid={id} aria-label={text} className={`tool${small ? ' small' : ''}${tiny ? ' tiny' : ''}${active ? ' active' : ''}${glow ? ' glow' : ''}`} disabled={off} onClick={on}>
+    <Icon n={icon ?? id} s={tiny ? 19 : small ? 20 : 32} />{!tiny && <span>{text}</span>}
     <span className="tt" aria-hidden><b>{text}{hot && <kbd>{hot}</kbd>}</b>{desc}</span></button>
 }
 export const Group = ({ name, children }: { name: string; children: ReactNode }) => <div className="group" role="group" aria-label={name}><div className="items">{children}</div><div className="gname">{name}</div></div>
