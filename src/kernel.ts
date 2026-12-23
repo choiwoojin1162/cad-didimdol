@@ -301,9 +301,11 @@ export function views(doc: Doc, at?: number): Views | null {
     const lines = getOC().HLRBRep_HLRToShape.prototype; lines.Rg1LineVCompound = lines.IsoLineVCompound; lines.Rg1LineHCompound = lines.IsoLineHCompound
     // 구멍 속 이음매는 날카로운 모서리로 분류될 때가 있어 입체도에서 한 번 더 거릅니다
     const real = new Set(v === 'iso' ? realEdges(s).map((e) => e.hashCode) : []), seams = v === 'iso' ? s.edges.filter((e) => !real.has(e.hashCode) && e.geomType === 'LINE').map((e) => [flat3(v, e.pointAt(0).toTuple()), flat3(v, e.pointAt(1).toTuple())]) : []
-    const seam = (d: string) => { const n = /^M\s*([-\d.e]+)[ ,]([-\d.e]+)\s*L\s*([-\d.e]+)[ ,]([-\d.e]+)\s*$/.exec(d)?.slice(1).map(Number); return !!n && seams.some(([a, b]) => [[n[0], n[1]], [n[2], n[3]]].every((p) => Math.abs(Math.hypot(p[0] - a[0], p[1] - a[1]) + Math.hypot(p[0] - b[0], p[1] - b[1]) - Math.hypot(a[0] - b[0], a[1] - b[1])) < 1e-4)) }
+    const near = (p: number[], q: number[]) => Math.hypot(p[0] - q[0], p[1] - q[1]), seam = (p: number[], q: number[]) => near(p, q) > 1e-3 && seams.some(([a, b]) => [p, q].every((k) => Math.abs(near(k, a) + near(k, b) - near(a, b)) < 1e-4))
+    // 경로 하나에 호와 직선이 이어져 있으므로 이음매인 직선 토막만 건너뜁니다
+    const clean = (d: string) => { if (!seams.length) return d; let at = [0, 0], first = at, out = ''; for (const m of d.matchAll(/([MLHVACQZ])([^MLHVACQZ]*)/g)) { const n = (m[2].match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi) ?? []).map(Number), to = m[1] === 'Z' ? first : m[1] === 'H' ? [n[0], at[1]] : m[1] === 'V' ? [at[0], n[0]] : n.slice(-2); if (m[1] === 'M') first = to; out += 'LHVZ'.includes(m[1]) && seam(at, to) ? `M ${to[0]} ${to[1]} ` : m[1] === 'Z' ? `L ${to[0]} ${to[1]} ` : m[0]; at = to } return out.replace(/(M [^MLHVACQZ]+)+(?=M|$)/g, '') }
     const eye = EYES[v], p = drawProjection(s, new ProjectionCamera([0, 0, 0], eye.n, eye.x))
-    const paths = (d: Drawing) => { try { return (d.toSVGPaths() as (string | string[])[]).flat().filter((q) => !seam(q)) } catch { return [] } }
+    const paths = (d: Drawing) => { try { return (d.toSVGPaths() as (string | string[])[]).flat().map(clean).filter(Boolean) } catch { return [] } }
     const [a, b] = p.visible.boundingBox.bounds
     return { visible: paths(p.visible), hidden: v === 'iso' ? [] : paths(p.hidden), box: [a[0], -b[1], b[0] - a[0], b[1] - a[1]] }
   }

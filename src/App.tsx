@@ -8,6 +8,7 @@ import { active, ends, family, insert, linkOf, MATERIALS, move, nameDims, names,
 import { Viewer, type Grow, type Handle, type PickedFace, type PlaneView } from './Viewer.tsx'
 import { Assembly } from './Assembly.tsx'
 import { ASM, STANDARD } from './assembly.ts'
+import { Gallery } from './Gallery.tsx'
 import { DrawingSheet, Pictorial } from './Drawing.tsx'
 import { Group, Stack, Tabs, TitleBar, Tool, type ToolProps } from './Ribbon.tsx'
 import { Icon, iconOf } from './icons.tsx'
@@ -80,6 +81,10 @@ export function App() {
   const [edges, setEdges] = useState<number[][]>([])
   const [grow, setGrow] = useState<Grow | null>(null)
   const [sheet, setSheet] = useState<Views | null>(null)
+  const [shelf, setShelf] = useState(false)
+  // 과정 재생: 지금까지 만든 순서를 처음부터 한 작업씩 다시 보여 줍니다
+  const [play, setPlay] = useState<{ i: number; n: number; name: string; mesh: MeshData | null } | null>(null), playing = useRef(0)
+  const stopPlay = () => { playing.current++; setPlay(null) }
   const [more, setMore] = useState(() => load('dd.more', false))
   const [done, setDone] = useState<string[]>(() => load('dd.done', []))
   const [meas, setMeas] = useState<Pick3[] | null>(null)
@@ -163,7 +168,7 @@ export function App() {
   const sketch = doc.find((f): f is SketchFeature => f.id === sketchId && isSketch(f)) ?? null
   const sel = doc.find((f) => f.id === selId) ?? null
   const name = (t: string) => { let i = 1; while (doc.some((f) => f.name === `${t}${i}`)) i++; return `${t}${i}` }
-  const calm = () => { setChoosing(false); setAsking(null); setSheet(null); setGraded(null); setMeas(null) }
+  const calm = () => { stopPlay(); setShelf(false); setChoosing(false); setAsking(null); setSheet(null); setGraded(null); setMeas(null) }
 
   /** 예전 스케치를 고칠 때는 그 스케치를 그리던 때의 몸체를 뒤에 비춥니다 */
   const editSketch = (id: string) => {
@@ -327,7 +332,7 @@ export function App() {
     const z = e.key.toLowerCase(), S = sketch
     if ((e.ctrlKey || e.metaKey) && z === 'z') { e.preventDefault(); return travel(e.shiftKey ? 'redo' : 'undo') }
     if ((e.ctrlKey || e.metaKey) && z === 'y') { e.preventDefault(); return travel('redo') }
-    if (e.key === 'Escape') { if (dialog) return setDialog(null); setSheet(null); setGraded(null); setNote(''); setChoosing(false); setAsking(null); setPicked(null); setEdges([]); setWarn([]); if (meas) setMeas(null); return }
+    if (e.key === 'Escape') { if (dialog) return setDialog(null); if (shelf) return setShelf(false); stopPlay(); setSheet(null); setGraded(null); setNote(''); setChoosing(false); setAsking(null); setPicked(null); setEdges([]); setWarn([]); if (meas) setMeas(null); return }
     if (dialog || e.ctrlKey || e.metaKey || e.altKey) return
     if (e.key === 'F6') { e.preventDefault(); return goHome() }
     if (e.key === 'F8' || e.key === 'F9') { e.preventDefault(); return setAllMarks(e.key === 'F8') }
@@ -388,9 +393,24 @@ export function App() {
     setSheet(null); setGraded(null); setShowGhost(on); record('ghost', on)
     setNote(on ? (built.mesh ? '정답을 주황색으로 겹쳤습니다. 주황색만 보이는 곳은 모자란 곳, 파란색만 보이는 곳은 남는 곳입니다.' : '정답을 주황색으로 보여 줍니다. 이 모양을 만들면 됩니다.') : '정답을 숨겼습니다.')
   }
-  const picker = <select className="task" aria-label="과제" value={task || asm ? taskId : 'free'} onChange={(e) => switchTask(e.target.value)}>
+  const replay = async () => {
+    const list = active(doc), at = list.flatMap((f, i) => (['sketch', 'plane', 'param', 'material'].includes(f.type) ? [] : [i]))
+    if (at.length < 2) return setNote('작업이 두 개 이상 있어야 만든 과정을 재생할 수 있습니다.')
+    calm(); setNote(''); const my = ++playing.current; record('replay')
+    for (const [k, i] of at.entries()) {
+      const r = await cad.build(list.slice(0, i + 1)).catch(() => null)
+      if (my !== playing.current) return
+      setPlay({ i: k + 1, n: at.length, name: list[i].name, mesh: r?.mesh ?? null })
+      await new Promise((q) => setTimeout(q, k === at.length - 1 ? 1600 : 1000))
+      if (my !== playing.current) return
+    }
+    setPlay(null)
+  }
+  useEffect(() => stopPlay, [doc, taskId])
+  const gallery = shelf && <Gallery now={task || asm ? taskId : 'free'} done={done} onClose={() => setShelf(false)} onPick={(id) => { setShelf(false); switchTask(id) }} />
+  const picker = <><button className="shelf-open" onClick={() => { calm(); setShelf(true) }}>과제 모음 보기</button><select className="task" aria-label="과제" value={task || asm ? taskId : 'free'} onChange={(e) => switchTask(e.target.value)}>
     {(['기본', '중급', '심화', '실전'] as const).map((lv) => <optgroup key={lv} label={lv === '실전' ? '실전: 도면 읽고 만들기' : lv}>{TASKS.filter((t) => t.level === lv).map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{t.title}</option>)}</optgroup>)}
-    <optgroup label="조립">{ASM.map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{t.title}</option>)}</optgroup><option value="free">자유 연습</option></select>
+    <optgroup label="조립">{ASM.map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{t.title}</option>)}</optgroup><option value="free">자유 연습</option></select></>
 
   // ---------- 메뉴 ----------
   const suppress = (f: Feature) => { patch(f.id, { off: f.off ? undefined : true }); record('feature.suppress', !f.off) }
@@ -433,11 +453,11 @@ export function App() {
   if (ready !== true) return <div className="boot">{ready === false ? <><b>CAD 엔진을 불러오는 중입니다</b><span>처음 한 번은 몇 초 걸립니다.</span></>
     : <><b>CAD 엔진을 불러오지 못했습니다</b><span>{ready}</span><button onClick={() => location.reload()}>다시 불러오기</button></>}</div>
 
-  if (asm) return <Assembly key={asm.id} task={asm} picker={picker} record={record} saved={load(`dd.asm.${asm.id}`, [])} save={(l) => save(`dd.asm.${asm.id}`, l)} download={download}
+  if (asm) return <>{gallery}<Assembly key={asm.id} task={asm} picker={picker} record={record} saved={load(`dd.asm.${asm.id}`, [])} save={(l) => save(`dd.asm.${asm.id}`, l)} download={download}
     savedParts={load('dd.asmparts', [])} saveParts={(p) => save('dd.asmparts', p)}
     library={asm.free ? [{ group: '내 부품', items: load('dd.parts', []) }, { group: '과제에서 만든 것', items: [...TASKS.map((t) => ({ name: t.title.replace(/^\d+\. /, ''), doc: load<Doc>(`dd.doc.${t.id}`, []) })), { name: '자유 연습', doc: load<Doc>('dd.doc.free', []) }].filter((q) => q.doc.length > 1) }, { group: '기본 부품', items: STANDARD }] : []}
     next={nextTask && <button className="primary" onClick={() => switchTask(nextTask.id)}>다음 과제</button>}
-    onPass={() => { if (!done.includes(asm.id)) { const d = [...done, asm.id]; setDone(d); save('dd.done', d) } }} />
+    onPass={() => { if (!done.includes(asm.id)) { const d = [...done, asm.id]; setDone(d); save('dd.done', d) } }} /></>
 
   // 쓰인 스케치는 그것을 쓴 작업 아래로 들어갑니다 (CAD 모형 트리의 관례)
   const owner = new Map<string, string>()
@@ -506,12 +526,13 @@ export function App() {
         <details className="origin"><summary>원점</summary>{(Object.keys(FRAMES) as PlaneName[]).map((p) => <button key={p} className="node" title="이 평면에 스케치 시작" disabled={!!sketch} onClick={() => openSketch({ plane: p, offset: 0, dir: 1 })}><Icon n="plane" s={17} />{p} 평면</button>)}</details>
         <ol className="tree">{tree.map((f) => f.type === 'end' ? <li key={f.id}><button className="node endmark live" title="아래 작업까지 모두 다시 봅니다" onClick={() => rollTo(null)}><Icon n="end" s={14} />부품 끝<small>모두 보기</small></button></li>
           : <li key={f.id}>{node(f)}{(() => { const k = doc.filter((q) => owner.get(q.id) === f.id); return k.length > 0 && <ol>{k.map((q) => <li key={q.id}>{node(q)}</li>)}</ol> })()}</li>)}</ol>
+        {doc.length > 2 && !sketch && <button className="link replay-go" onClick={() => (play ? stopPlay() : replay())}>{play ? '재생 멈추기' : '만든 과정 재생'}</button>}
         {endAt < 0 && <div className="node endmark"><Icon n="end" s={14} />부품 끝</div>}</section>
       <section className="props"><div className="ptab">특성</div>{panel()}</section>
     </aside>
 
     <main>
-      <Viewer mesh={cut && cutMesh ? cutMesh : built.mesh} cap={cut && cutMesh ? cap : null} ghost={showGhost ? target : null} sketches={looseSketches} picked={picked} fitKey={taskId} grow={grow} edges={pickedEdges} planes={planes} onPlane={choosing ? (p) => choose(p.ref) : undefined}
+      <Viewer mesh={play ? play.mesh : cut && cutMesh ? cutMesh : built.mesh} cap={cut && cutMesh ? cap : null} ghost={showGhost ? target : null} sketches={looseSketches} picked={picked} fitKey={taskId} grow={grow} edges={pickedEdges} planes={planes} onPlane={choosing ? (p) => choose(p.ref) : undefined}
         picks={meas ?? undefined} onMeasure={meas && !cut ? (p) => setMeas(p ? (meas.length === 1 && !(meas[0].kind === p.kind && meas[0].i === p.i) ? [...meas, p] : [p]) : []) : undefined} com={com && built.metrics ? built.metrics.com : null}
         handle={handle} onHandle={(v) => sel && patch(sel.id, { distance: sel.type === 'extrude' && sel.mid ? v * 2 : v } as Partial<Feature>, 'dist')} onMenu={(x, y) => setMenu({ x, y, items: viewMenu() })}
         onEdge={choosing || asking || cut ? undefined : (m) => { setPicked(null); setSelId(null); const n = edges.some((q) => q.join() === m.join()) ? edges.filter((q) => q.join() !== m.join()) : [...edges, m]; setEdges(n); setNote(n.length ? `모서리 ${n.length}개를 골랐습니다. 더 고르거나 [모깎기], [모따기]를 누르세요.` : ''); if (n.length && !showAll) setMore(true) }}
@@ -531,6 +552,8 @@ export function App() {
       {cut && c && !sketch && <section className="float" data-testid="cutter"><header><b>단면 보기</b><button className="link" onClick={() => setCut(null)}>닫기</button></header>
         <label>자르는 방향<select aria-label="자르는 방향" value={cut.plane} onChange={(e) => { const p = e.target.value as PlaneName, N = FRAMES[p].n, m = built.metrics!; setCut({ plane: p, flip: false, at: N.reduce((n, v, i) => n + v * (m.min[i] + m.size[i] / 2), 0) }) }}><option value="XZ">앞에서</option><option value="YZ">옆에서</option><option value="XY">위에서</option></select></label>
         <input type="range" aria-label="자르는 위치" min={c.lo + 0.01} max={c.hi - 0.01} step={(c.hi - c.lo) / 200} value={cut.at} onChange={(e) => setCut({ ...cut, at: Number(e.target.value) })} /><button onClick={() => setCut({ ...cut, flip: !cut.flip })}>반대쪽 보기</button></section>}
+      {play && <div className="replay" role="status" onClick={stopPlay}><div><b>{play.i} / {play.n}</b><span>{play.name}</span><button onClick={stopPlay}>그만 보기</button></div></div>}
+      {gallery}
       {sheet && <DrawingSheet v={sheet} dims={task?.draw} notes={task?.dims ?? []} title={(task?.title ?? '자유 연습').replace(/^\d+\. /, '')} start={task?.level === '실전' ? 'iso' : 'three'} onClose={() => setSheet(null)} />}
       {busy && <span className="busy">계산 중</span>}
       {note && <div className={graded ? 'note up' : 'note'} role="status">{note}<button className="link" onClick={() => { setNote(''); setWarn([]) }}>닫기</button></div>}

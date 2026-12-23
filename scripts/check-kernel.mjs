@@ -6,8 +6,10 @@ import * as K from '../src/kernel.ts'
 import { TASKS } from '../src/tasks.ts'
 import { FRAMES, to3 } from '../src/frames.ts'
 import { flat3, span as reach } from '../src/project.ts'
+import { thumb } from './make-thumbs.mjs'
 const wasm = createRequire(import.meta.url).resolve('replicad-opencascadejs/wasm')
 setOC(await opencascade({ wasmBinary: readFileSync(wasm) }))
+const thumbs = JSON.parse(readFileSync(new URL('../src/thumbs.json', import.meta.url)))
 let bad = 0
 const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? '  ok ' : 'FAIL ', n, x) }
 const near = (a, b, t = 1e-3) => Math.abs(a - b) <= Math.abs(b) * t + 1e-6
@@ -47,6 +49,7 @@ for (const p of Object.keys(FRAMES)) {
 { let slow = 0; for (const t of TASKS) {
   const t0 = performance.now(), v = K.views(structuredClone(t.answer)); slow = Math.max(slow, performance.now() - t0)
   ok(`${t.id} 도면`, ['front', 'top', 'right', 'iso'].every((k) => v[k].visible.length && v[k].box[2] > 0), `가려진 선 ${v.front.hidden.length}, 원 ${v.rounds.length}, 단면 ${v.cut ? v.cut.at : '없음'}`)
+  if (JSON.stringify(thumb(v.iso)) !== JSON.stringify(thumbs[t.id])) ok(`${t.id} 과제 모음 그림이 낡음: npm run thumbs`, false)
   // 치수를 놓는 자리와 커널이 그린 그림이 같은 좌표를 쓰는지: 몸체의 점을 직접 투영한 범위와 비교
   const m = K.meshOf(mk(t.answer).shape), span = (n) => { let b = [Infinity, Infinity, -Infinity, -Infinity]; for (let i = 0; i < m.edges.length; i += 3) { const [x, y] = flat3(n, m.edges.slice(i, i + 3)); b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)] } return b }
   for (const n of ['front', 'top', 'right', 'iso']) { const a = span(n), q = v[n].box; if (!(q[0] <= a[0] + 0.1 && q[1] <= a[1] + 0.1 && q[0] + q[2] >= a[2] - 0.1 && q[1] + q[3] >= a[3] - 0.1 && (n === 'iso' || Math.abs(q[2] - (a[2] - a[0])) < 0.1 || t.id === 'pipe'))) ok(`${t.id} ${n} 투영 좌표`, false, JSON.stringify([a, q])) }
