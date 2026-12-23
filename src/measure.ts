@@ -5,7 +5,7 @@ const dot = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0] * b[0] + a[1] *
 const n2 = (v: number) => (Math.round(v * 100) / 100).toLocaleString('ko-KR')
 export function measure3(m: MeshData, picks: Pick3[]): [string, string][] {
   const F = (p: Pick3) => m.faceGroups[p.i], E = (p: Pick3) => m.edgeGroups[p.i], round = (p: Pick3) => (p.kind === 'edge' ? E(p)?.kind === 'CIRCLE' : F(p)?.kind === 'CYLINDRE') && (p.kind === 'edge' ? E(p) : F(p)).c
-  if (picks.some((p) => !(p.kind === 'face' ? F(p) : E(p)))) return []
+  if (!picks.length || picks.some((p) => !(p.kind === 'face' ? F(p) : E(p)))) return []
   const out: [string, string][] = []
   if (picks.length === 1) {
     const p = picks[0]

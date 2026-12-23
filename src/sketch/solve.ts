@@ -1,7 +1,7 @@
 // 2D 구속 풀이. 방법은 SolveSpace·FreeCAD PlaneGCS가 공개한 것과 같은 계열입니다(코드는 새로 작성):
 // 구속을 "0이 되어야 하는 식"으로 바꾸고, 가장 적게 움직이는 쪽으로 감쇠 뉴턴법을 반복합니다.
 // 식의 기울기(야코비안)가 만드는 공간으로 남은 자유도, 도형별 확정 여부, 중복 구속까지 알아냅니다.
-import { BASE, isDim, type Con, type Curve, type Geo } from './geo.ts'
+import { BASE, isDim, look, ptsOf, type Con, type Curve, type Geo } from './geo.ts'
 import type { Pt } from '../types.ts'
 
 const K = 10 // 각도 식을 길이와 비슷한 크기로 맞추는 배수
@@ -156,20 +156,33 @@ const sane = (g: Geo, from: Geo) => {
   return g.cur.every((c) => (c.kind === 'circle' ? c.r > 1e-4 : c.kind === 'line' ? L(B, c.a, c.b) > 1e-4 || L(A, c.a, c.b) < 1e-4 : L(B, c.c, c.a) > 1e-4))
 }
 
-/** 구속을 모두 만족하게 고친 스케치. 만족할 수 없으면 null이고 원래 것은 그대로입니다. */
-export function solve(g: Geo): Geo | null {
+/** 구속을 모두 만족하게 고친 스케치. 만족할 수 없으면 null이고 원래 것은 그대로입니다. hold의 점은 give만큼만 움직입니다(0이면 그대로). */
+export function solve(g: Geo, hold?: string[], give = 0): Geo | null {
   const S = compile(g), v = S.v.slice()
-  if (!newton(S, v)) return null
+  let w: Float64Array | undefined
+  if (hold?.length) { w = new Float64Array(S.n).fill(1); for (const id of hold) { const i = S.at.get(id); if (i !== undefined && i < S.n) w[i] = w[i + 1] = give } }
+  if (!newton(S, v, w)) return null
   const out = write(g, S, v)
   return sane(out, g) ? out : null
 }
+/** 치수를 바꿀 때 제자리에 둘 점: 원은 중심, 각도는 첫 선, 나머지는 왼쪽 아래에 있는 쪽 */
+function stay(g: Geo, k: Con): string[] {
+  const L = look(g), pts = (r: string) => (L.isPt(r) ? [r] : ptsOf(L.c(r))), low = (l: string[]) => l.reduce((s, p) => s + L.p(p)[0] + L.p(p)[1], 0) / l.length
+  if (k.type === 'dia' || k.type === 'rad') return [(L.c(k.refs[0]) as Curve & { kind: 'circle' }).c]
+  if (k.type === 'ang') return pts(k.refs[0])
+  const [a, b] = k.type === 'len' ? pts(k.refs[0]).map((p) => [p]) : [pts(k.refs[0]), pts(k.refs[1])]
+  return low(a) <= low(b) ? a : b
+}
 /** 치수를 한 번에 크게 바꾸면 모양이 뒤집힐 수 있어 나누어 다가갑니다. */
 export function setValue(g: Geo, id: string, v: number): Geo | null {
-  const k = g.con.find((c) => c.id === id)!, from = k.v ?? v, steps = Math.min(24, Math.max(1, Math.ceil(Math.abs(v - from) / Math.max(1, Math.abs(from) * 0.2))))
+  const k = g.con.find((c) => c.id === id)!, hold = stay(g, k), from = k.v ?? v, steps = Math.min(24, Math.max(1, Math.ceil(Math.abs(v - from) / Math.max(1, Math.abs(from) * 0.2))))
   const put = (q: Geo, x: number): Geo => ({ ...q, con: q.con.map((c) => (c.id === id ? { ...c, v: x } : c)) })
-  let cur: Geo | null = g
-  for (let i = 1; i <= steps && cur; i++) cur = solve(put(cur, from + ((v - from) * i) / steps))
-  return cur ?? solve(put(g, v))
+  for (const give of [0, 1e-4, 1]) {
+    let cur: Geo | null = g
+    for (let i = 1; i <= steps && cur; i++) cur = solve(put(cur, from + ((v - from) * i) / steps), hold, give)
+    if (cur) return cur
+  }
+  return solve(put(g, v))
 }
 /** 끌기: 잡은 점을 커서로 옮기고 나머지가 따라오게 합니다. */
 export function drag(g: Geo, to: Record<string, Pt>, radius?: { id: string; r: number }): Geo {

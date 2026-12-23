@@ -175,7 +175,7 @@ export function Viewer(props: Props) {
     const noMenu = (e: Event) => e.preventDefault()
     cv.addEventListener('pointerdown', onDown, true); cv.addEventListener('pointerup', onUp); cv.addEventListener('pointermove', onMove); cv.addEventListener('pointerleave', leave); cv.addEventListener('contextmenu', noMenu)
     S.current = { ...G, draw, view, cam }
-    if (!mini) (window as any).__view = { px: (p: number[]) => { const r = cv.getBoundingClientRect(), q = new THREE.Vector3(...p).project(cam); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height] } } // 자동 시험용
+    if (!mini) (window as any).__view = { px: (p: number[]) => { const r = cv.getBoundingClientRect(), q = new THREE.Vector3(...p).project(cam); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height] }, grip: () => { const o = arrow.children[0]; if (!o) return null; const v = o.localToWorld(new THREE.Vector3(0, 40, 0)); return (window as any).__view.px(v.toArray()) } } // 자동 시험용
     return () => { cancelAnimationFrame(queued); ro.disconnect(); ctl.dispose(); wipe(scene); renderer.dispose(); renderer.forceContextLoss(); cv.remove(); S.current = null }
   }, [mini])
 

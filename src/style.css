@@ -75,7 +75,7 @@ footer{padding:3px 14px;font-size:12.5px}
 
 /* 스케치: 보라 = 미정, 검정 = 확정, 주황갈색 = 투영, 점선 = 보조선 */
 .sk{position:absolute;inset:0;z-index:2}.sketcher{position:absolute;inset:0;width:100%;height:100%;background:#fbfcfd;touch-action:none;user-select:none}.sketcher:not(.select){cursor:crosshair}
-.sketcher path,.sketcher rect,.sketcher circle{fill:none}.sketcher text{pointer-events:none}
+.sketcher path,.sketcher rect,.sketcher circle{fill:none}.sketcher text{pointer-events:none}.sketcher:is(.select,.dim) .dimg .dim{pointer-events:bounding-box}.draft-dim,.sketcher:is(.select,.dim) .draft-dim .dim{pointer-events:none}
 .grid{stroke:#e6eaee}.grid.major{stroke:#d5dce3}.back{stroke:#a3adb7}.back.hot{stroke:var(--amber)}.axis.h{stroke:#c8402f}.axis.v{stroke:#2563b8}
 .sketcher .fill{fill:#1f5fa814}
 .sketcher .ent{stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round}.sketcher .ent.free{stroke:var(--violet)}.sketcher .ent.proj{stroke:#a4621a}.sketcher .ent.on{stroke:var(--blue)}.sketcher .ent.over{stroke:#4a90d9}.select .ent.free{cursor:move}

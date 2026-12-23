@@ -109,7 +109,7 @@ export function outward(g: Geo, id: string, pt: string): Pt {
 /** 점 s에서 d 방향으로 매끄럽게 출발해 e에 닿는 호의 중심. 곧게 이어지면 null */
 export function tangentCentre(s: Pt, d: Pt, e: Pt): { c: Pt; ccw: boolean } | null {
   const n = left(d), w = sub(e, s), q = 2 * dot(n, w)
-  if (Math.abs(q) < 1e-6 * len(w)) return null
+  if (Math.abs(q) <= 1e-6 * len(w)) return null
   const k = dot(w, w) / q
   return { c: add(s, n, k), ccw: k > 0 }
 }
