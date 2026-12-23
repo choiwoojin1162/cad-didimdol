@@ -39,7 +39,6 @@ p.tip{position:absolute;z-index:3;left:50%;top:12px;transform:translateX(-50%);b
 footer{grid-area:foot;display:flex;gap:18px;align-items:center;padding:5px 14px;border-top:1px solid var(--line);background:var(--panel)}footer span{margin-left:auto;color:var(--mute)}
 .num span .link{padding:0 0 0 6px;font-size:12px}.num.free input{border-color:var(--violet);color:var(--violet)}.num.fixed input{font-weight:600}.num.ref input{background:#eef1f4;color:var(--mute);border-style:dashed}
 .defined{padding:7px 10px;border-radius:5px;background:#e8f1ea;color:var(--green)}.defined.free{background:#f0e9fa;color:#5c2d99}details{margin-top:8px}summary{cursor:pointer;color:var(--blue)}
-.sheet{position:absolute;inset:0;z-index:5;background:#fff;padding:14px 20px;overflow:auto;display:flex;flex-direction:column;gap:8px}.sheet header{display:flex;justify-content:space-between;align-items:center}.sheet svg{flex:1;min-height:240px}.sheet ul{margin:0;columns:2;padding-left:18px}.sheet p{color:var(--mute);margin:0}
 .steps.plain li{color:var(--ink);padding:4px 0}.mate{display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)}.tree .mate button{width:auto;margin:0;display:inline}.partrow{display:flex;align-items:center;gap:8px}.partrow i{width:14px;height:14px;border-radius:3px}.partrow small{margin-left:auto;color:var(--mute)}
 
 /* CAD 화면 관례: 제목줄, 탭, 리본, 모형 트리, 특성 창, 방향 큐브 */
@@ -111,3 +110,11 @@ footer{padding:3px 14px;font-size:12.5px}
 .float{position:absolute;left:14px;top:14px;z-index:1;background:#fffffff2;border:1px solid var(--line);border-radius:6px;padding:9px 13px;width:248px;box-shadow:0 3px 12px #1c2a3822}.float header{display:flex;justify-content:space-between;align-items:center}.float p{margin:4px 0 0;color:var(--mute);font-size:13px}.float dl{margin:4px 0 0}.float dd{font-weight:600;font-variant-numeric:tabular-nums}.float label{display:flex;justify-content:space-between;align-items:center;margin:6px 0}.float input[type=range]{width:100%;accent-color:var(--blue);margin:4px 0 8px}
 p.tip label{pointer-events:auto}p.tip input{width:52px;border:0;border-radius:3px;padding:1px 5px;color:var(--ink)}
 footer b{margin-left:auto;font-weight:600;color:var(--green)}footer b.free{color:var(--violet)}footer span{margin-left:0}
+
+/* 도면 한 장 */
+.sheet{position:absolute;inset:0;z-index:5;background:#cdd5dd;padding:10px 14px;display:flex;flex-direction:column;gap:8px;min-height:0}.sheet header{display:flex;justify-content:space-between;align-items:center;gap:12px}.sheet header button{padding:4px 10px}.sheet>p{margin:0;font-size:13px}
+.seg{display:flex}.seg button{border-radius:0}.seg button:first-child{border-radius:5px 0 0 5px;border-right:0}.seg button:last-child{border-radius:0 5px 5px 0}
+.paper{--paper:#fff;background:var(--paper);font-family:"Pretendard","Malgun Gothic",sans-serif}.paper[data-mode=iso],.pictorial{--paper:#fdf8ea}.sheet .paper{flex:1;min-height:0;width:100%;height:100%;background:none}.sheet .paper{filter:drop-shadow(0 2px 8px #1c2a3840)}
+.paper .vis{stroke-width:1.7px}.paper .hid{stroke-width:1px;stroke:#5c6a78;stroke-dasharray:5 3}.pictorial .vis{stroke-width:1.1px}.pictorial{display:block;width:100%;height:100%}
+.target.plan{position:relative;display:block;width:100%;height:190px;padding:0;border:1px solid var(--line);background:#fdf8ea;cursor:zoom-in}
+.target.plan span{position:absolute;right:6px;bottom:5px;font-size:12px;color:var(--blue);background:#fdf8ea;padding:0 3px}

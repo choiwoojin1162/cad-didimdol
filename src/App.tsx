@@ -8,7 +8,7 @@ import { active, ends, family, insert, linkOf, MATERIALS, move, nameDims, names,
 import { Viewer, type Grow, type Handle, type PickedFace, type PlaneView } from './Viewer.tsx'
 import { Assembly } from './Assembly.tsx'
 import { ASM, STANDARD } from './assembly.ts'
-import { DrawingSheet } from './Drawing.tsx'
+import { DrawingSheet, Pictorial } from './Drawing.tsx'
 import { Group, Stack, Tabs, TitleBar, Tool, type ToolProps } from './Ribbon.tsx'
 import { Icon, iconOf } from './icons.tsx'
 import { applyCon, Sketcher, TIPS, type GeoNote, type Tool as DrawTool } from './Sketcher.tsx'
@@ -374,10 +374,13 @@ export function App() {
     const e = ends(sel, sk)
     return { id: sel.id, from: to3(sk.plane, e.end, ...r.inside), dir: FRAMES[sk.plane].n.map((v) => v * e.sign) as [number, number, number], value: sel.mid ? sel.distance / 2 : sel.distance }
   }, [doc, selId, sketch, asking])
+  // 도면 읽기 과제는 오른쪽 창에도 치수 붙은 입체 도면을 보여 줍니다
+  const [plan, setPlan] = useState<{ id: string; v: Views } | null>(null)
+  useEffect(() => { if (ready !== true || task?.level !== '실전' || plan?.id === task.id) return; let on = true; cad.views(task.answer).then((v) => { if (on && v) setPlan({ id: task.id, v }) }, () => {}); return () => { on = false } }, [ready, task?.id])
   const openSheet = async () => {
     if (sheet) return setSheet(null)
     setGraded(null); setNote('')
-    const v = await cad.views(task ? task.answer : doc).catch(() => null)
+    const v = task && plan?.id === task.id ? plan.v : await cad.views(task ? task.answer : doc).catch(() => null)
     if (v) { setSheet(v); record('drawing') } else setNote(task ? '도면을 만들지 못했습니다. 다시 눌러 주세요.' : '도면으로 만들 몸체가 아직 없습니다.')
   }
   const toggleGhost = () => {
@@ -386,7 +389,7 @@ export function App() {
     setNote(on ? (built.mesh ? '정답을 주황색으로 겹쳤습니다. 주황색만 보이는 곳은 모자란 곳, 파란색만 보이는 곳은 남는 곳입니다.' : '정답을 주황색으로 보여 줍니다. 이 모양을 만들면 됩니다.') : '정답을 숨겼습니다.')
   }
   const picker = <select className="task" aria-label="과제" value={task || asm ? taskId : 'free'} onChange={(e) => switchTask(e.target.value)}>
-    {(['기본', '중급', '심화'] as const).map((lv) => <optgroup key={lv} label={lv}>{TASKS.filter((t) => t.level === lv).map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{t.title}</option>)}</optgroup>)}
+    {(['기본', '중급', '심화', '실전'] as const).map((lv) => <optgroup key={lv} label={lv === '실전' ? '실전: 도면 읽고 만들기' : lv}>{TASKS.filter((t) => t.level === lv).map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{t.title}</option>)}</optgroup>)}
     <optgroup label="조립">{ASM.map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{t.title}</option>)}</optgroup><option value="free">자유 연습</option></select>
 
   // ---------- 메뉴 ----------
@@ -491,7 +494,7 @@ export function App() {
             {tool_('mirror', '미러', '거울에 비친 것처럼 반대쪽에 복사합니다.', () => addCopy('mirror'), { small: true })}</Stack></Group></>
           : <Group name="더 보기">{tool_('more', '기능 펼치기', '모깎기, 모따기, 구멍, 쉘, 스윕, 작업평면, 패턴, 미러를 보여 줍니다.', () => { setMore(true); save('dd.more', true) })}</Group>}
         <Group name="검사">{task && tool_('submit', '채점', '정답과 크기, 부피, 위치를 비교합니다.', submit)}
-          <Stack>{tool_('drawing', '도면', '정면, 위, 오른쪽에서 본 그림을 봅니다. 다시 누르면 닫힙니다.', openSheet, { small: true, active: !!sheet })}
+          <Stack>{tool_('drawing', '도면', '세 방향에서 본 그림, 단면도, 치수가 붙은 입체 도면을 봅니다. 다시 누르면 닫힙니다.', openSheet, { small: true, active: !!sheet })}
             {task && tool_('ghost', '정답 겹치기', '정답을 주황색으로 겹쳐 봅니다.', toggleGhost, { small: true, active: showGhost })}</Stack>
           <Stack>{tool_('measure', '측정', '면과 모서리를 클릭해 길이, 지름, 거리, 각도를 잽니다.', toggleMeasure, { small: true, active: !!meas, hot: 'M' })}{tool_('section', '단면 보기', '부품을 잘라 속을 들여다봅니다. 부품 자체는 바뀌지 않습니다.', toggleCut, { small: true, active: !!cut })}{showAll && tool_('param', '매개변수', '숫자에 이름을 붙이고 식으로 연결합니다.', () => setDialog('params'), { small: true })}</Stack></Group>
       </div>}
@@ -528,7 +531,7 @@ export function App() {
       {cut && c && !sketch && <section className="float" data-testid="cutter"><header><b>단면 보기</b><button className="link" onClick={() => setCut(null)}>닫기</button></header>
         <label>자르는 방향<select aria-label="자르는 방향" value={cut.plane} onChange={(e) => { const p = e.target.value as PlaneName, N = FRAMES[p].n, m = built.metrics!; setCut({ plane: p, flip: false, at: N.reduce((n, v, i) => n + v * (m.min[i] + m.size[i] / 2), 0) }) }}><option value="XZ">앞에서</option><option value="YZ">옆에서</option><option value="XY">위에서</option></select></label>
         <input type="range" aria-label="자르는 위치" min={c.lo + 0.01} max={c.hi - 0.01} step={(c.hi - c.lo) / 200} value={cut.at} onChange={(e) => setCut({ ...cut, at: Number(e.target.value) })} /><button onClick={() => setCut({ ...cut, flip: !cut.flip })}>반대쪽 보기</button></section>}
-      {sheet && <DrawingSheet v={sheet} dims={task?.dims ?? []} onClose={() => setSheet(null)} />}
+      {sheet && <DrawingSheet v={sheet} dims={task?.draw} notes={task?.dims ?? []} title={(task?.title ?? '자유 연습').replace(/^\d+\. /, '')} start={task?.level === '실전' ? 'iso' : 'three'} onClose={() => setSheet(null)} />}
       {busy && <span className="busy">계산 중</span>}
       {note && <div className={graded ? 'note up' : 'note'} role="status">{note}<button className="link" onClick={() => { setNote(''); setWarn([]) }}>닫기</button></div>}
       {graded && <div key={shown.current} data-n={shown.current} className={`result ${graded.result.pass ? 'pass' : 'fail'}`} role="status" data-testid="result">
@@ -541,7 +544,7 @@ export function App() {
       {picker}
       {task ? <>
         <p className="goal">{task.goal}</p>
-        <div className="target">{target && <Viewer mini mesh={target} fitKey={task.id} />}</div>
+        {task.level === '실전' ? <button className="target plan" aria-label="도면 크게 보기" title="누르면 크게 보입니다" onClick={openSheet}>{plan?.id === task.id && <><Pictorial v={plan.v} /><span>도면 열기</span></>}</button> : <div className="target">{target && <Viewer mini mesh={target} fitKey={task.id} />}</div>}
         <ul className="dims">{task.dims.map((d) => <li key={d}>{d}</li>)}</ul>
         {steps.length > 0 && <label className="check"><input type="checkbox" checked={guide} onChange={(e) => { setGuide(e.target.checked); save('dd.guide', e.target.checked); record('guide', e.target.checked) }} />단계 안내 보기</label>}
         {guide && steps.length > 0 && <ol className="steps">{steps.map((s, i) => <li key={i} className={i < now ? 'done' : i === now ? 'now' : ''}>{i === now ? <>{s.text}<small>Inventor: {s.inventor}</small></> : s.inventor}</li>)}</ol>}

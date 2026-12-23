@@ -5,6 +5,7 @@ import { setOC } from 'replicad'
 import * as K from '../src/kernel.ts'
 import { TASKS } from '../src/tasks.ts'
 import { FRAMES, to3 } from '../src/frames.ts'
+import { flat3, span as reach } from '../src/project.ts'
 const wasm = createRequire(import.meta.url).resolve('replicad-opencascadejs/wasm')
 setOC(await opencascade({ wasmBinary: readFileSync(wasm) }))
 let bad = 0
@@ -23,7 +24,13 @@ const want = { block: 48000, plate: 40000 - pi * 64 * 10, bracket: 900 * 30, sha
   rib: 1300 * 50 + 800 * 10 - 2 * pi * 25 * 10,
   // 접선 링크: 두 부채꼴 + 접선 아래 사다리꼴 둘 − 구멍
   link: (() => { const b = Math.asin(8 / 60); return (200 * (pi + 2 * b) + 72 * (pi - 2 * b) + 32 * Math.sqrt(60 ** 2 - 64) - pi * 89) * 10 })(),
-  edit: (120 * 50 - pi * 64 - 4 * pi * 16) * 15, pipe: pi * 36 * (80 + 10 * pi) }
+  edit: (120 * 50 - pi * 64 - 4 * pi * 16) * 15, pipe: pi * 36 * (80 + 10 * pi),
+  // 벽 넓이는 접점까지의 사다리꼴에서 통이 차지한 부분을 뺀 값
+  stand: (() => { const P = [35, 12], C = [0, 55], d = Math.hypot(35, 43), t = Math.sqrt(d * d - 484), A = Math.acos(22 / d), al = Math.atan2(-43, 35), th = al + A, wall = 2 * (35 * 43 / 2) - 0; void P; void C
+    // 통 중심과 두 아래 모서리의 삼각형 + 접선 삼각형 둘 − 부채꼴
+    const sector = 484 * ((th - -pi / 2) * 2) / 2; return 100 * 60 * 12 - 4 * pi * 25 * 12 + (wall + 2 * (22 * t / 2) - sector) * 12 + pi * (484 - 169) * 50 })(),
+  lever: (() => { const b = Math.asin(8 / 80), link = 200 * (pi + 2 * b) + 72 * (pi - 2 * b) + 32 * Math.sqrt(6400 - 64), key = 6 * 14 - (2 * (121 / 2) * Math.asin(3 / 11) + 3 * Math.sqrt(112)); return link * 10 + pi * 400 * 20 + pi * 144 * 10 - pi * 121 * 30 - pi * 36 * 20 - key * 30 })(),
+  coupling: pi * (45 ** 2 * 12 + 22 ** 2 * 28 - 121 * 36 - 625 * 4) - 6 * pi * 4.5 ** 2 * 12 }
 for (const t of TASKS) {
   const { shape, errors } = mk(t.answer); const m = K.metrics(shape)
   ok(`${t.id} 부피 = 손계산`, !errors.length && near(m.volume, want[t.id]) && m.solids === 1, m.volume.toFixed(1))
@@ -37,7 +44,28 @@ for (const p of Object.keys(FRAMES)) {
   const c = to3(p, 6.5, 6, 12), k = shape.boundingBox.center
   ok(`${p} 화면 좌표 = 커널 좌표`, c.every((v, i) => Math.abs(v - k[i]) < 1e-3), k.map((v) => v.toFixed(2)).join())
 }
-for (const t of TASKS) { const v = K.views(structuredClone(t.answer)); ok(`${t.id} 3면도`, ['front', 'top', 'right'].every((k) => v[k].visible.length && v[k].box[2] > 0), Object.values(v).map((q) => q.hidden.length).join()) }
+{ let slow = 0; for (const t of TASKS) {
+  const t0 = performance.now(), v = K.views(structuredClone(t.answer)); slow = Math.max(slow, performance.now() - t0)
+  ok(`${t.id} 도면`, ['front', 'top', 'right', 'iso'].every((k) => v[k].visible.length && v[k].box[2] > 0), `가려진 선 ${v.front.hidden.length}, 원 ${v.rounds.length}, 단면 ${v.cut ? v.cut.at : '없음'}`)
+  // 치수를 놓는 자리와 커널이 그린 그림이 같은 좌표를 쓰는지: 몸체의 점을 직접 투영한 범위와 비교
+  const m = K.meshOf(mk(t.answer).shape), span = (n) => { let b = [Infinity, Infinity, -Infinity, -Infinity]; for (let i = 0; i < m.edges.length; i += 3) { const [x, y] = flat3(n, m.edges.slice(i, i + 3)); b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)] } return b }
+  for (const n of ['front', 'top', 'right', 'iso']) { const a = span(n), q = v[n].box; if (!(q[0] <= a[0] + 0.1 && q[1] <= a[1] + 0.1 && q[0] + q[2] >= a[2] - 0.1 && q[1] + q[3] >= a[3] - 0.1 && (n === 'iso' || Math.abs(q[2] - (a[2] - a[0])) < 0.1 || t.id === 'pipe'))) ok(`${t.id} ${n} 투영 좌표`, false, JSON.stringify([a, q])) }
+  // 적어 둔 치수의 양 끝은 부품의 모서리, 원의 중심, 겉면 가운데 하나에 있어야 합니다
+  const on = (p) => { const s = v.size.map((d, i) => [v.min[i], v.min[i] + d]); if (p.every((c, i) => c >= s[i][0] - 1e-3 && c <= s[i][1] + 1e-3) === false) return false
+    if (v.rounds.some((q) => { const d = p.map((c, i) => c - q.c[i]), h = d.reduce((k, c, i) => k + c * q.n[i], 0), r = Math.hypot(...d.map((c, i) => c - h * q.n[i])); return r < 0.01 || Math.abs(r - q.r) < 0.01 })) return true
+    for (let i = 0; i < m.edges.length; i += 6) { const a = m.edges.slice(i, i + 3), b = m.edges.slice(i + 3, i + 6), w = b.map((c, k) => c - a[k]), l = w.reduce((k, c) => k + c * c, 0) || 1, u = Math.max(0, Math.min(1, p.reduce((k, c, j) => k + (c - a[j]) * w[j], 0) / l)); if (Math.hypot(...p.map((c, j) => c - a[j] - w[j] * u)) < 0.05) return true } return false }
+  for (const d of t.draw ?? []) for (const p of [d.a, d.b].filter(Boolean)) if (!on(p)) ok(`${t.id} 도면 치수의 자리`, false, JSON.stringify([d.v, p]))
+  // 종이에 적히는 숫자: 0이거나 비스듬히 잰 80.62 같은 값이면 자리를 잘못 고른 것입니다
+  for (const d of t.draw ?? []) if (d.b) { const l = Math.hypot(...reach(d)); if (l < 1 || Math.abs(l - Math.round(l)) > 1e-6) ok(`${t.id} 도면 치수의 값`, false, `${d.v} ${l}`) }
+} ok('도면 만드는 시간', slow < 5000, `가장 느린 것 ${Math.round(slow)}ms`) }
+{ // 손으로 그리면 좌표에 0.000002 같은 찌꺼기가 남습니다. 그래도 맞는 답은 합격이어야 합니다.
+  // 스케치마다 통째로 조금씩 다르게 밉니다. 회전축에 붙은 스케치는 축을 넘게 되므로 뺍니다.
+  const jig = (id, e) => { const d = structuredClone(TASKS.find((t) => t.id === id).answer), spun = new Set(d.filter((f) => f.type === 'revolve').map((f) => f.sketchId)); let n = 0
+    for (const f of d) if (f.type === 'sketch' && !spun.has(f.id)) { const u = e * ((n++ % 3) - 1), move = (o) => { for (const [x, y] of [['x', 'y'], ['cx', 'cy']]) if (typeof o[x] === 'number') { o[x] += u; o[y] -= u }; for (const q of o.pts ?? []) if (Array.isArray(q)) { q[0] += u; q[1] -= u; if (q.length > 3) { q[2] += u; q[3] -= u } } else move(q) }; if (f.geo) move(f.geo); else f.entities.forEach(move) }
+    return mk(d) }
+  let slow = 0; const lost = []
+  for (const t of TASKS) for (const e of [2.1e-6, 3e-5]) { const { shape, errors } = jig(t.id, e); if (!shape || errors.length) { lost.push(`${t.id} ${e} 못 만듦 ${JSON.stringify(errors)}`); continue } const t0 = performance.now(), g = K.grade(shape, mk(t.answer).shape); slow = Math.max(slow, performance.now() - t0); if (!g.checks[0].ok) continue /* 벽이 통에서 살짝 떨어지면 몸체가 둘: 다른 답이 맞습니다 */; if (!g.pass) lost.push(`${t.id} ${e} ${g.checks.at(-1).got}`) }
+  ok('좌표에 아주 작은 오차가 있어도 합격', !lost.length, lost.join(' | ') || `가장 느린 채점 ${Math.round(slow)}ms`) }
 const one = mk([{ id: 's', type: 'sketch', plane: 'XY', offset: 0, dir: 1, entities: [{ id: 'q', kind: 'slot', cx: 5, cy: 5, l: 30, d: 10, v: true }] }, { id: 'e', type: 'extrude', sketchId: 's', op: 'add', distance: 4, mid: true }]).shape
 ok('세로 슬롯 부피와 방향', near(K.metrics(one).volume, (300 + pi * 25) * 4) && near(K.metrics(one).size[1], 40) && near(K.metrics(one).min[2], -2))
 ok('모서리 선: 이음매는 숨기고 진짜 모서리만 24개', K.meshOf(mk(TASKS.find((t) => t.id === 'trim').answer).shape).edgeGroups.length === 24)

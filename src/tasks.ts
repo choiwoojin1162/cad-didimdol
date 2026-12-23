@@ -1,4 +1,5 @@
 import type { Doc, Entity, Feature, PatternFeature, PlaneName } from './types.ts'
+import type { Dim3, P3, ViewName } from './project.ts'
 
 // 과제는 데이터입니다. 과제를 늘리려면 여기에 하나 더 적으면 됩니다.
 export type StepNeed =
@@ -10,8 +11,9 @@ export type StepNeed =
   | { submit: true }
 export type Step = { text: string; inventor: string; need: StepNeed; button: string }
 export type Task = {
-  id: string; level: '기본' | '중급' | '심화'; title: string; goal: string; concept: string; dims: string[]; answer: Doc; steps: Step[]; hints: string[]
+  id: string; level: '기본' | '중급' | '심화' | '실전'; title: string; goal: string; concept: string; dims: string[]; answer: Doc; steps: Step[]; hints: string[]
   /** 처음부터 주어지는 부품 (설계 변경 과제) */ start?: Doc
+  /** 도면에 적을 치수. 없으면 전체 크기와 구멍 지름만 저절로 적습니다 */ draw?: Dim3[]
 }
 
 const sk = (id: string, plane: PlaneName, offset: number, entities: Entity[]): Feature =>
@@ -31,6 +33,17 @@ const link = (R: number, r: number, d: number, h1: number, h2: number): Feature 
     pts: [{ id: 'o', x: 0, y: 0 }, { id: 'q', x: d, y: 0 }, p('a', 0, R, 1), p('b', 0, R, -1), p('e', d, r, -1), p('f', d, r, 1)],
     cur: [{ id: 'A', kind: 'arc', c: 'o', a: 'a', b: 'b' }, { id: 'L1', kind: 'line', a: 'b', b: 'e' }, { id: 'B', kind: 'arc', c: 'q', a: 'e', b: 'f' }, { id: 'L2', kind: 'line', a: 'f', b: 'a' }, { id: 'h', kind: 'circle', c: 'o', r: h1 / 2 }, { id: 'i', kind: 'circle', c: 'q', r: h2 / 2 }], con: [] } }
 }
+/** 치수 하나를 여러 뷰에 같이 적습니다. 뷰마다 밀어 낼 방향과 칸 수를 줍니다. */
+const D = (a: P3, b: P3, ...where: [ViewName, P3, number?][]): Dim3[] => where.map(([v, o, k]) => ({ v, a, b, o, ...(k ? { k } : {}) }))
+const R: P3 = [1, 0, 0], L: P3 = [-1, 0, 0], UP: P3 = [0, 0, 1], DN: P3 = [0, 0, -1], FR: P3 = [0, -1, 0], BK: P3 = [0, 1, 0]
+/** 점 p에서 중심 c, 반지름 r인 원에 그은 접선의 접점. side는 어느 쪽 접선인지 */
+const touch = (p: [number, number], c: [number, number], r: number, side: 1 | -1): [number, number] => {
+  const d = Math.hypot(p[0] - c[0], p[1] - c[1]), a = Math.atan2(p[1] - c[1], p[0] - c[0]) + side * Math.acos(r / d)
+  return [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)]
+}
+/** 레버 팔의 접선이 x = 40에서 지나는 y */
+const ARM = 16 / Math.sqrt(0.99)
+const mid = (f: Feature): Feature => ({ ...f, mid: true }) as Feature
 const SUBMIT: Step = { text: '[채점]을 눌러 확인하세요.', inventor: '검사 · 측정', need: { submit: true }, button: 'submit' }
 
 export const TASKS: Task[] = [
@@ -231,5 +244,37 @@ export const TASKS: Task[] = [
       { id: 's2', type: 'sketch', name: 's2', plane: 'XZ', offset: 0, dir: 1, geo: { pts: [['a', 0, 0], ['b', 0, 40], ['m', 20, 40], ['c', 20, 60], ['d', 60, 60]].map(([id, x, y]) => ({ id: id as string, x: x as number, y: y as number })), cur: [{ id: 'l1', kind: 'line', a: 'a', b: 'b' }, { id: 'r', kind: 'arc', c: 'm', a: 'c', b: 'b' }, { id: 'l2', kind: 'line', a: 'c', b: 'd' }], con: [] } },
       { id: 'w', type: 'sweep', name: 'w', sketchId: 's1', pathId: 's2', op: 'add' }],
     steps: [], hints: ['바닥(XY)에 지름 12 원을, 정면(XZ)에 길을 그리세요. 길은 원점에서 출발합니다.', '길은 선으로 40만큼 올린 뒤 [A]를 눌러 호로 바꾸고 (20, 60)을 클릭하면 매끄럽게 이어집니다. 그다음 다시 선입니다.', '두 스케치를 마무리하고 [스윕]을 누르면 닫힌 쪽이 단면, 열린 쪽이 길이 됩니다.'],
+  },
+  {
+    id: 'stand', level: '실전', title: '17. 축 지지대', concept: '도면 읽기 · 대칭 돌출',
+    goal: '도면만 보고 만드세요. 축을 받치는 통과 받침판을 가운데 벽이 잇는 부품입니다. 도면을 누르면 크게 보입니다.',
+    dims: ['받침판 100 × 60 × 12, 구멍 4개는 지름 10', '통: 바깥지름 44, 안지름 26, 길이 50, 중심 높이 55', '벽: 두께 12, 아래 폭 70, 양쪽 빗변은 통에 접선', '앞뒤, 좌우 모두 대칭'],
+    answer: [sk('s1', 'XY', 0, [rect(-50, -30, 100, 60), ...[[-38, -18], [38, -18], [-38, 18], [38, 18]].map(([x, y]) => circ(x, y, 10))]), ext('e1', 's1', 12),
+      sk('s2', 'XZ', 0, [line([-35, 12], [35, 12], touch([35, 12], [0, 55], 22, 1), touch([-35, 12], [0, 55], 22, -1))]), mid(ext('e2', 's2', 12)),
+      sk('s3', 'XZ', 0, [circ(0, 55, 44)]), mid(ext('e3', 's3', 50)), sk('s4', 'XZ', 0, [circ(0, 55, 26)]), mid(ext('e4', 's4', 60, 'cut'))],
+    draw: [...D([-50, -30, 0], [50, -30, 0], ['front', DN, 2.7], ['iso', FR, 3]), ...D([-35, -6, 12], [35, -6, 12], ['front', DN, 3.1]), ...D([50, -30, 0], [50, 30, 0], ['iso', R, 3], ['cut', DN, 2]), ...D([-50, -30, 0], [-50, 30, 0], ['top', L, 2]),
+      ...D([-50, -30, 0], [-50, -30, 12], ['front', L], ['iso', L]), ...D([50, 0, 0], [0, 0, 55], ['front', R, 1]), ...D([-38, -18, 12], [38, -18, 12], ['top', FR, 3], ['iso', FR, 2]), ...D([38, -18, 12], [38, 18, 12], ['top', R, 2.6], ['iso', R, 2]),
+      ...D([0, -25, 77], [0, 25, 77], ['cut', UP], ['iso', UP]), ...D([0, -6, 12], [0, 6, 12], ['cut', UP, 1.6])],
+    steps: [], hints: ['대칭인 부품은 원점을 한가운데 두고 그리면 편합니다. 받침판은 [중심 사각형]으로 원점에서 시작하세요.', '벽과 통은 정면(XZ)에 그리고 돌출 방향을 [양쪽으로 반씩]으로 고르면 앞뒤로 똑같이 나갑니다.', '벽의 빗변은 대충 그은 뒤 [접선] 구속으로 원에 붙이세요. 구멍은 마지막에 한 번에 뚫습니다.'],
+  },
+  {
+    id: 'lever', level: '실전', title: '18. 레버', concept: '도면 읽기 · 키 홈',
+    goal: '도면만 보고 만드세요. 큰 통과 작은 통을 얇은 팔이 잇습니다. 큰 구멍에는 축이 헛돌지 않게 하는 키 홈이 있습니다.',
+    dims: ['큰 통: 바깥지름 40, 안지름 22, 높이 30', '작은 통: 바깥지름 24, 안지름 12, 높이 20', '중심 거리 80, 팔 두께 10 (두 통에 접선)', '키 홈: 폭 6, 구멍 중심에서 홈 바닥까지 14'],
+    answer: [link(20, 12, 80, 22, 12), ext('e1', 's1', 10), sk('s2', 'XY', 0, [circ(0, 0, 40)]), ext('e2', 's2', 30), sk('s3', 'XY', 0, [circ(80, 0, 24)]), ext('e3', 's3', 20),
+      sk('s4', 'XY', 0, [circ(0, 0, 22), circ(80, 0, 12)]), ext('e4', 's4', 30, 'cut', true), sk('s5', 'XY', 0, [rect(-3, 0, 6, 14)]), ext('e5', 's5', 30, 'cut', true)],
+    draw: [...D([0, 0, 30], [80, 0, 20], ['top', FR, 4]), ...D([0, 0, 30], [80, 0, 30], ['iso', FR, 4]), ...D([-20, 0, 0], [-20, 0, 30], ['front', L]), ...D([92, 0, 0], [92, 0, 20], ['front', R], ['iso', R, 2]), ...D([40, -ARM, 0], [40, -ARM, 10], ['front', R, 0.7]), ...D([-20, 0, 0], [-20, 0, 30], ['iso', L, 2]), ...D([40, -ARM, 0], [40, -ARM, 10], ['iso', FR, 2]),
+      ...D([-3, 14, 30], [3, 14, 30], ['top', BK], ['iso', BK, 3]), ...D([0, 0, 30], [0, 14, 30], ['top', L, 3.1], ['cut', UP])],
+    steps: [], hints: ['팔은 10번 과제의 링크와 같은 방법입니다. 원 두 개와 접선 두 줄이면 됩니다.', '높이가 세 가지라서 돌출도 세 번입니다. 같은 스케치를 여러 번 쓰지 말고 통마다 하나씩 그리는 편이 고치기 쉽습니다.', '키 홈은 큰 구멍 위쪽에 폭 6짜리 사각형을 그려 관통으로 잘라냅니다.'],
+  },
+  {
+    id: 'coupling', level: '실전', title: '19. 축이음 플랜지', concept: '단면도 읽기 · 회전 · 원형 패턴',
+    goal: '단면도 A-A를 읽고 만드세요. 빗금 친 곳이 재료가 있는 곳입니다. 같은 부품 두 개를 볼트로 맞대어 축 두 개를 잇습니다.',
+    dims: ['원판: 지름 90, 두께 12', '목: 지름 44, 전체 높이 40', '가운데 구멍 지름 22, 아래쪽 넓은 자리 지름 50 깊이 4', '볼트 구멍 6개: 지름 9, 지름 68인 원 위에 같은 간격'],
+    answer: [sk('s1', 'XZ', 0, [line([11, 4], [25, 4], [25, 0], [45, 0], [45, 12], [22, 12], [22, 40], [11, 40])]), { id: 'v', type: 'revolve', name: 'v', sketchId: 's1', op: 'add', axis: 'V', angle: 360 },
+      sk('s2', 'XY', 0, [circ(0, 34, 9)]), ext('e2', 's2', 12, 'cut', true), pat('p1', 'e2', { kind: 'circ', n: 6 })],
+    draw: [...D([0, -45, 0], [0, 45, 0], ['cut', DN, 4]), ...D([0, -25, 0], [0, 25, 0], ['cut', DN, 3]), ...D([0, -11, 0], [0, 11, 0], ['cut', DN, 2]), ...D([0, -22, 40], [0, 22, 40], ['cut', UP]), ...D([0, 45, 0], [0, 45, 12], ['cut', BK]), ...D([0, -45, 0], [0, -45, 40], ['cut', FR, 2]), ...D([0, -25, 0], [0, -25, 4], ['cut', FR, 5]), ...D([0, -34, 12], [0, 34, 12], ['top', R, 9.4]),
+      ...D([0, -45, 0], [0, -45, 12], ['iso', L, 6]), ...D([-31.82, -31.82, 0], [-31.82, -31.82, 40], ['iso', [-1, -1, 0], 3.5])],
+    steps: [], hints: ['단면의 오른쪽 절반만 정면(XZ)에 그려서 파란 축 둘레로 [회전]하면 원판, 목, 구멍이 한 번에 나옵니다.', '절반만 그리므로 지름은 반으로 나눈 값에 찍습니다. 지름 90이면 축에서 45입니다. 스케치 탭의 [눈금 맞춤]을 1 mm로 바꾸면 찍기 쉽습니다.', '볼트 구멍은 축에서 34 떨어진 곳에 하나만 뚫고 [원형 패턴]으로 6개를 만드세요.'],
   },
 ]

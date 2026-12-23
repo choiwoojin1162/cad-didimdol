@@ -147,7 +147,13 @@ function cholesky(A: Float64Array[], r: number[], mu: number): number[] | null {
   return y
 }
 const r7 = (x: number) => { const q = Math.round(x * 1e7) / 1e7; return q === 0 ? 0 : q }
-function write(g: Geo, S: Sys, v: Float64Array): Geo {
+/** 계산 찌꺼기 털기: -3.0000021처럼 0.001 단위에 거의 붙은 값은 붙입니다. 구속이 깨지면 그대로 둡니다. */
+function tidy(S: Sys, v: Float64Array): Float64Array {
+  const q = v.slice(); for (let i = 0; i < S.n; i++) { const k = Math.round(q[i] * 1000) / 1000; if (Math.abs(k - q[i]) < 1e-5) q[i] = k }
+  return worst(S.eqs.map((e) => e.f(q))) < 1e-6 ? q : v
+}
+function write(g: Geo, S: Sys, raw: Float64Array): Geo {
+  const v = tidy(S, raw)
   return { ...g, pts: g.pts.map((p) => { const i = S.at.get(p.id)!; return p.fixed ? p : { ...p, x: r7(v[i]), y: r7(v[i + 1]) } }), cur: g.cur.map((c) => (c.kind === 'circle' && !c.proj ? { ...c, r: r7(v[S.at.get(c.id)!]) } : c)) }
 }
 /** 선이나 원이 한 점으로 쪼그라든 답은 답으로 치지 않습니다 */

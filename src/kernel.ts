@@ -1,13 +1,15 @@
 // CAD 커널: 피처 목록(JSON) -> 형상. 웹 워커와 Node 시험이 같은 파일을 씁니다.
 import {
-  draw, drawCircle, drawProjection, exportSTEP, genericSweep, importSTEP, makeBaseBox, makePlane, measureArea, measureShapeVolumeProperties, measureVolume,
+  draw, drawCircle, drawProjection, exportSTEP, genericSweep, getOC, importSTEP, makeBaseBox, makePlane, measureArea, measureShapeVolumeProperties, measureVolume, ProjectionCamera,
 } from 'replicad'
 import type { Drawing, Shape3D } from 'replicad'
 import type {
+  FlatView, Round,
   BuildResult, Doc, EdgeFeature, ErrorCode, ExtrudeFeature, FaceRef, HoleFeature, LoftFeature, ShellFeature, FeatureError, GradeResult, MeshData, Metrics, MirrorFeature, PatternFeature, PlaneName, RevolveFeature, SketchFeature, SweepFeature, Views,
 } from './types.ts'
 import { active, ends, resolve } from './doc.ts'
 import { FRAMES, to3 } from './frames.ts'
+import { dot3, EYES, flat3 } from './project.ts'
 import { look } from './sketch/geo.ts'
 import { flat, regions, type Loop } from './sketch/regions.ts'
 import type { Pt } from './types.ts'
@@ -260,7 +262,7 @@ export function buildShape(input: Doc): { shape: Shape3D | null; errors: Feature
         st.made.set(f.id, t)
       }
       let next: Shape3D | null = body
-      for (const tool of t.shapes) next = !next ? (tool.clone() as Shape3D) : ((t.op === 'cut' ? next.cut(tool) : t.op === 'int' ? next.intersect(tool) : next.fuse(tool)) as Shape3D)
+      for (const tool of t.shapes) next = !next ? (tool.clone() as Shape3D) : combine(next, tool, t.op)
       if (body && t.op !== 'add') {
         const after = Math.abs(measureVolume(next!))
         if (after < 1e-3) throw new CadError(t.op === 'cut' ? 'CUT_ALL' : 'CUT_INT')
@@ -278,18 +280,72 @@ export function buildShape(input: Doc): { shape: Shape3D | null; errors: Feature
 }
 
 /** 제3각법 도면: 정면도, 평면도, 우측면도. 안 보이는 선은 따로 돌려줍니다. */
-export function views(doc: Doc): Views | null {
+/** 완전한 원 모서리만 모읍니다. 같은 자리는 하나로 칩니다. */
+function roundsOf(s: Shape3D): Round[] {
+  const out: Round[] = []
+  for (const e of realEdges(s)) {
+    if (e.geomType !== 'CIRCLE') continue
+    const [a, b, c] = [0, 1 / 3, 2 / 3].map((t) => e.pointAt(t).toTuple() as P3), { c: o, r } = round3(a, b, c)
+    if (Math.abs(e.length - 2 * Math.PI * r) > 1e-3 * r) continue
+    const t = e.tangentAt(0).toTuple(), u = a.map((v, k) => (v - o[k]) / r), l = Math.hypot(...t), n = [u[1] * t[2] - u[2] * t[1], u[2] * t[0] - u[0] * t[2], u[0] * t[1] - u[1] * t[0]].map((v) => r4(v / l)), k = Math.sign(n.find((v) => Math.abs(v) > 1e-6) ?? 1)
+    out.push({ c: o, r, n: n.map((v) => v * k + 0) as P3 })
+  }
+  return out
+}
+/** 도면: 세 방향과 입체도, 그리고 가장 큰 구멍을 지나는 단면도 A-A. 정답은 바뀌지 않으므로 화면 쪽이 결과를 기억해 둡니다. */
+export function views(doc: Doc, at?: number): Views | null {
   const { shape } = buildShape(doc)
   if (!shape) return null
-  const one = (v: 'front' | 'top' | 'right') => {
-    const p = drawProjection(shape, v)
-    const paths = (d: Drawing) => { try { return (d.toSVGPaths() as (string | string[])[]).flat() } catch { return [] } }
+  const one = (s: Shape3D, v: 'front' | 'top' | 'right' | 'iso'): FlatView => {
+    // 원기둥의 이음매와 접해서 부드럽게 이어지는 경계는 도면에 그리지 않습니다. 등각선은 만들지 않으므로 늘 비어 있습니다.
+    const lines = getOC().HLRBRep_HLRToShape.prototype; lines.Rg1LineVCompound = lines.IsoLineVCompound; lines.Rg1LineHCompound = lines.IsoLineHCompound
+    // 구멍 속 이음매는 날카로운 모서리로 분류될 때가 있어 입체도에서 한 번 더 거릅니다
+    const real = new Set(v === 'iso' ? realEdges(s).map((e) => e.hashCode) : []), seams = v === 'iso' ? s.edges.filter((e) => !real.has(e.hashCode) && e.geomType === 'LINE').map((e) => [flat3(v, e.pointAt(0).toTuple()), flat3(v, e.pointAt(1).toTuple())]) : []
+    const seam = (d: string) => { const n = /^M\s*([-\d.e]+)[ ,]([-\d.e]+)\s*L\s*([-\d.e]+)[ ,]([-\d.e]+)\s*$/.exec(d)?.slice(1).map(Number); return !!n && seams.some(([a, b]) => [[n[0], n[1]], [n[2], n[3]]].every((p) => Math.abs(Math.hypot(p[0] - a[0], p[1] - a[1]) + Math.hypot(p[0] - b[0], p[1] - b[1]) - Math.hypot(a[0] - b[0], a[1] - b[1])) < 1e-4)) }
+    const eye = EYES[v], p = drawProjection(s, new ProjectionCamera([0, 0, 0], eye.n, eye.x))
+    const paths = (d: Drawing) => { try { return (d.toSVGPaths() as (string | string[])[]).flat().filter((q) => !seam(q)) } catch { return [] } }
     const [a, b] = p.visible.boundingBox.bounds
-    return { visible: paths(p.visible), hidden: paths(p.hidden), box: [a[0], -b[1], b[0] - a[0], b[1] - a[1]] as [number, number, number, number] }
+    return { visible: paths(p.visible), hidden: v === 'iso' ? [] : paths(p.hidden), box: [a[0], -b[1], b[0] - a[0], b[1] - a[1]] }
   }
-  return { front: one('front'), top: one('top'), right: one('right') }
+  const m = metrics(shape), rounds = roundsOf(shape), big = rounds.filter((q) => Math.abs(q.n[0]) < 0.01).sort((a, b) => b.r - a.r)[0], x = at ?? big?.c[0]
+  let cut: Views['cut'] = null
+  if (x !== undefined && x > m.min[0] + 0.5 && x < m.min[0] + m.size[0] - 0.5) try {
+    const half = shape.cut(makeBaseBox(FAR * 2, FAR * 2, FAR * 2).translate([x + FAR, 0, -FAR]) as Shape3D) as Shape3D, mesh = meshOf(half)
+    // 잘린 면의 삼각형에서 한 번만 쓰인 변이 윤곽입니다
+    const seen = new Map<string, [number, number]>(), P = (i: number) => [0, 1, 2].map((k) => mesh.positions[i * 3 + k]), key = (i: number) => P(i).map((v) => v.toFixed(3)).join()
+    for (const g of mesh.faceGroups) if (g.n && Math.abs(g.n[0]) > 0.999 && Math.abs(P(mesh.indices[g.start])[0] - x) < 1e-4)
+      for (let i = g.start; i < g.start + g.count; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]].map(([q, w]) => [mesh.indices[i + q], mesh.indices[i + w]])) { const back = `${key(b)}|${key(a)}`; if (seen.has(back)) seen.delete(back); else seen.set(`${key(a)}|${key(b)}`, [a, b]) }
+    const next = new Map([...seen.values()].map(([a, b]) => [key(a), [a, b]] as const)); let hatch = ''
+    while (next.size) { let [k, [a, b]] = next.entries().next().value!; hatch += `M${flat3('cut', P(a)).map(r4)}`; for (;;) { next.delete(k); const n = next.get(key(b)); if (!n) break; hatch += `L${flat3('cut', P(b)).map(r4)}`; k = key(b); [a, b] = n } hatch += 'Z' }
+    if (hatch) cut = { ...one(half, 'right'), hidden: [], at: x, hatch }
+  } catch { /* 단면을 만들 수 없으면 우측면도를 씁니다 */ }
+  // 입체도에서 보는 사람을 가리는 것이 없는 원만 지름을 적습니다
+  const mesh = meshOf(shape), eye = EYES.iso.n, blocked = (o: number[]) => {
+    for (let i = 0; i < mesh.indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => { const j = mesh.indices[i + k] * 3; return [mesh.positions[j] - o[0], mesh.positions[j + 1] - o[1], mesh.positions[j + 2] - o[2]] }), x = (u: number[], w: number[]) => eye[0] * (u[1] * w[2] - u[2] * w[1]) + eye[1] * (u[2] * w[0] - u[0] * w[2]) + eye[2] * (u[0] * w[1] - u[1] * w[0])
+      const p = x(b, c), q = x(c, a), r = x(a, b), sum = p + q + r
+      if (Math.abs(sum) > 1e-9 && ((p > 0 && q > 0 && r > 0) || (p < 0 && q < 0 && r < 0)) && (p * dot3(a, eye) + q * dot3(b, eye) + r * dot3(c, eye)) / sum > 0.05) return true
+    } return false }
+  for (const q of rounds) { const e = Math.abs(q.n[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1], h = dot3(e, q.n), u = e.map((v, i) => v - h * q.n[i]), l = Math.hypot(...u), k = [q.n[1] * u[2] - q.n[2] * u[1], q.n[2] * u[0] - q.n[0] * u[2], q.n[0] * u[1] - q.n[1] * u[0]]
+    q.seen = Array.from({ length: 12 }, (_, i) => (i * Math.PI) / 6 + 0.1).filter((t) => !blocked(q.c.map((v, i) => v + (q.r / l) * (Math.cos(t) * u[i] + Math.sin(t) * k[i])))).length >= 5 }
+  return { front: one(shape, 'front'), top: one(shape, 'top'), right: one(shape, 'right'), iso: one(shape, 'iso'), cut, rounds, min: m.min, size: m.size }
 }
 
+/** 삼각형으로 잰 부피. 면이 깨진 몸체는 정확히 잰 부피와 크게 다릅니다. */
+function meshVolume(s: Shape3D) {
+  const { vertices: p, triangles: t } = s.mesh({ tolerance: 0.05, angularTolerance: 0.2 }); let v = 0
+  for (let i = 0; i < t.length; i += 3) { const [a, b, c] = [t[i] * 3, t[i + 1] * 3, t[i + 2] * 3]; v += p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) - p[a + 1] * (p[b] * p[c + 2] - p[b + 2] * p[c]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c]) }
+  return v / 6
+}
+/** 더하기, 빼기, 겹친 곳만. 같은 원기둥 면끼리 만나면 커널이 면을 정리하다가 몸체를 깨뜨리는 일이 있어, 결과를 재 보고 다른 방법으로 다시 합니다. */
+function combine(body: Shape3D, tool: Shape3D, op: 'add' | 'cut' | 'int'): Shape3D {
+  const run = (simplify: boolean, turn = false) => (op === 'cut' ? body.cut(tool, { simplify }) : op === 'int' ? body.intersect(tool, { simplify }) : turn ? tool.fuse(body, { simplify }) : body.fuse(tool, { simplify })) as Shape3D
+  const sound = (s: Shape3D) => { const v = Math.abs(measureVolume(s)); return v < 1e-3 || Math.abs(Math.abs(meshVolume(s)) - v) < v * 0.012 + 0.5 }
+  const first = run(true)
+  if (sound(first)) return first
+  for (const again of [() => (op === 'add' ? run(true, true) : null), () => run(false)]) { const s = again(); if (s && sound(s)) return s }
+  return first
+}
 function solidCount(s: Shape3D) {
   const any = s as any
   return any.solids?.length ?? 1
@@ -382,6 +438,37 @@ const ROT: { axis: [number, number, number]; angle: number }[][] = (() => {
   return up.flatMap((u) => [0, 90, 180, 270].map((z) => [...u, ...(z ? [{ axis: Z, angle: z }] : [])]))
 })()
 
+type Rays = { x: number; y: number; w: number; h: number; nx: number; ny: number }
+/** 물체를 위에서 촘촘한 광선으로 꿰뚫어, 광선마다 물체 안에 있던 구간 [들어간 높이, 나온 높이, ...]을 적습니다. */
+function pierce(v: ArrayLike<number>, tri: ArrayLike<number>, q: Rays): number[][] {
+  const hits: number[][] = Array.from({ length: q.nx * q.ny }, () => []), dx = q.w / q.nx, dy = q.h / q.ny
+  for (let t = 0; t < tri.length; t += 3) {
+    const a = tri[t] * 3, b = tri[t + 1] * 3, c = tri[t + 2] * 3, ax = v[a], ay = v[a + 1], bx = v[b], by = v[b + 1], cx = v[c], cy = v[c + 1], area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    if (!area) continue
+    // 모서리에 정확히 걸리지 않도록 광선을 칸의 한가운데에서 조금 비켜 세웁니다
+    const i0 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - q.x) / dx - 0.5137)), i1 = Math.min(q.nx - 1, Math.floor((Math.max(ax, bx, cx) - q.x) / dx - 0.5137)), j0 = Math.max(0, Math.ceil((Math.min(ay, by, cy) - q.y) / dy - 0.4871)), j1 = Math.min(q.ny - 1, Math.floor((Math.max(ay, by, cy) - q.y) / dy - 0.4871))
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = q.x + (i + 0.5137) * dx, y = q.y + (j + 0.4871) * dy, u = ((x - ax) * (cy - ay) - (y - ay) * (cx - ax)) / area, w = ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / area
+      if (u >= 0 && w >= 0 && u + w < 1) hits[j * q.nx + i].push(v[a + 2] + u * (v[b + 2] - v[a + 2]) + w * (v[c + 2] - v[a + 2]))
+    }
+  }
+  for (const h of hits) h.sort((m, n) => m - n)
+  return hits
+}
+/** 겹친 정도(0~1): 두 물체의 구간이 겹치는 길이 / 둘을 합친 길이.
+ *  커널의 불리언은 면이 0.000002 mm쯤 어긋나 겹치면 공통 부피를 엉뚱하게 세어, 맞게 만든 부품이 불합격한 적이 있습니다. */
+function overlap(a: number[][], b: number[][]): number {
+  let both = 0, all = 0
+  for (let k = 0; k < a.length; k++) {
+    const p = a[k], q = b[k]; if (p.length % 2 || q.length % 2) continue
+    let la = 0, lb = 0, c = 0
+    for (let i = 0; i < p.length; i += 2) la += p[i + 1] - p[i]
+    for (let i = 0; i < q.length; i += 2) lb += q[i + 1] - q[i]
+    for (let i = 0, j = 0; i < p.length && j < q.length;) { c += Math.max(0, Math.min(p[i + 1], q[j + 1]) - Math.max(p[i], q[j])); if (p[i + 1] < q[j + 1]) i += 2; else j += 2 }
+    both += c; all += la + lb - c
+  }
+  return all ? both / all : 0
+}
 export function grade(got: Shape3D, want: Shape3D): GradeResult {
   const g = metrics(got), w = metrics(want)
   const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= Math.max(Math.abs(b) * tol, 1e-3)
@@ -394,20 +481,20 @@ export function grade(got: Shape3D, want: Shape3D): GradeResult {
     { key: 'area', ok: near(g.area, w.area, 0.01), got: g.area, want: w.area },
   ]
   let best = 0
-  if (checks.every((c) => c.ok)) {
-    const c = want.boundingBox.center
+  if (checks.every((c) => c.ok || c.key === 'area')) {
+    const fine = { tolerance: 0.02, angularTolerance: 0.1 }, A = got.mesh(fine), B = want.mesh(fine), [lo, hi] = want.boundingBox.bounds, mid = lo.map((v, i) => (v + hi[i]) / 2), [m0, m1] = got.boundingBox.bounds, from = m0.map((v, i) => (v + m1[i]) / 2)
+    const w0 = hi[0] - lo[0], h0 = hi[1] - lo[1], cell = Math.sqrt((w0 * h0) / 40000), rays: Rays = { x: lo[0], y: lo[1], w: w0, h: h0, nx: Math.max(24, Math.round(w0 / cell)), ny: Math.max(24, Math.round(h0 / cell)) }, goal = pierce(B.vertices, B.triangles, rays)
     for (const r of ROT) {
-      let s = got.clone() as Shape3D
-      for (const q of r) s = s.rotate(q.angle, [0, 0, 0], q.axis) as Shape3D
-      const [a, b] = s.boundingBox.bounds
-      if (![0, 1, 2].every((i) => near(b[i] - a[i], w.size[i], 0.005))) continue
-      const k = s.boundingBox.center
-      s = s.translate([c[0] - k[0], c[1] - k[1], c[2] - k[2]]) as Shape3D
-      const common = measureVolume(s.intersect(want) as Shape3D)
-      best = Math.max(best, common / (g.volume + w.volume - common))
-      if (best > 0.9999) break
+      const turn = (p: number[]) => { for (const { axis, angle } of r) { const k = axis.indexOf(1), i = (k + 1) % 3, j = (k + 2) % 3, c = Math.round(Math.cos((angle * Math.PI) / 180)), n = Math.round(Math.sin((angle * Math.PI) / 180)), q = [...p]; q[i] = p[i] * c - p[j] * n; q[j] = p[i] * n + p[j] * c; p = q } return p }
+      if (!turn(g.size).every((v, i) => near(Math.abs(v), w.size[i], 0.005))) continue
+      const v = new Float64Array(A.vertices.length)
+      for (let i = 0; i < v.length; i += 3) { const p = turn([A.vertices[i] - from[0], A.vertices[i + 1] - from[1], A.vertices[i + 2] - from[2]]); v[i] = p[0] + mid[0]; v[i + 1] = p[1] + mid[1]; v[i + 2] = p[2] + mid[2] }
+      best = Math.max(best, overlap(pierce(v, A.triangles, rays), goal))
+      if (best > 0.9995) break
     }
   }
+  // 두 덩어리 사이에 0.000002 mm 틈이 남으면 겉넓이만 커집니다. 거의 완전히 겹치면 같은 부품입니다.
+  if (best >= 0.9995) checks[3].ok = true
   checks.push({ key: 'match', ok: best >= 0.995, got: best, want: 1 })
   return { pass: checks.every((x) => x.ok), checks }
 }
