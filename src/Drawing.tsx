@@ -108,7 +108,7 @@ export function DrawingSheet({ v, dims, notes, title, start = 'three', onClose }
   const F = three.P[1], x = v.cut ? at(F, [v.cut.at, 0, 0])[0] : 0, y0 = F.y - 9, y1 = F.y + F.q.box[3] * F.s + 4, cap = (t: string, p: Place) => <Text p={[p.x + (p.q.box[2] * p.s) / 2, p.y - Math.max(13, ...(dims ?? []).filter((d) => d.v === p.v && (d.o[2] > 0 || (p.v === 'top' && d.o[1] > 0))).map((d) => (d.k ?? 1) * STEP + 8))]} s={4}>{t}</Text>
   const scale = mode === 'iso' ? '없음 (NS)' : three.s >= 1 ? `${three.s} : 1` : `1 : ${r2(1 / three.s)}`
   return <div className="sheet" role="dialog" aria-label="도면">
-    <header><b>{title} 도면</b><div className="seg" role="group" aria-label="도면 종류"><button className={mode === 'three' ? 'active' : ''} aria-pressed={mode === 'three'} onClick={() => setMode('three')}>세 방향 도면</button><button className={mode === 'iso' ? 'active' : ''} aria-pressed={mode === 'iso'} onClick={() => setMode('iso')}>입체 도면</button></div><button onClick={onClose}>도면 닫기</button></header>
+    <header><b>{title} 도면</b><div className="seg" role="radiogroup" aria-label="도면 종류"><button className={mode === 'three' ? 'active' : ''} role="radio" aria-checked={mode === 'three'} onClick={() => setMode('three')}>세 방향 도면</button><button className={mode === 'iso' ? 'active' : ''} role="radio" aria-checked={mode === 'iso'} onClick={() => setMode('iso')}>입체 도면</button></div><button onClick={onClose}>도면 닫기</button></header>
     <svg className="paper" viewBox="0 0 420 297" data-mode={mode}>
       <defs><pattern id="hatch" width="2.6" height="2.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V2.6" stroke={INK} strokeWidth="0.35" /></pattern></defs>
       <rect width="420" height="297" fill="var(--paper)" /><Frame />
