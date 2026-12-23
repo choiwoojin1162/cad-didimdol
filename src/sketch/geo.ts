@@ -1,8 +1,10 @@
 // 스케치 자료: 점을 공유하는 선·호·원과, 그 사이의 구속·치수.
 import type { Entity, Pt } from '../types.ts'
 
-export type GP = { id: string; x: number; y: number; /** 몸체에서 투영한 점: 움직이지 않습니다 */ fixed?: boolean }
-export type Curve = { id: string; aux?: boolean; /** 몸체에서 투영한 선 */ proj?: boolean } & (
+/** 앞 스케치의 어느 점·원에서 투영했는지. 그쪽이 바뀌면 따라갑니다. */
+export type Src = [sketch: string, id: string]
+export type GP = { id: string; x: number; y: number; /** 몸체에서 투영한 점: 움직이지 않습니다 */ fixed?: boolean; src?: Src }
+export type Curve = { id: string; aux?: boolean; /** 몸체에서 투영한 선 */ proj?: boolean; src?: Src } & (
   | { kind: 'line'; a: string; b: string }
   | { kind: 'circle'; c: string; r: number }
   | { kind: 'arc'; c: string; a: string; b: string }) // a에서 b까지 반시계 방향
@@ -13,7 +15,8 @@ export type Con = {
   /** 치수값(mm, 도) */ v?: number; /** 이름(d0, d1…)과 식 */ name?: string; expr?: string
   /** 방향 부호: 치수를 바꿔도 반대편으로 뒤집히지 않게 합니다 */ s?: number[]
   /** 참조 치수: 모양을 정하지 않고 재기만 합니다 */ ref?: boolean
-  /** 치수 글자의 위치(기준점에서) */ at?: Pt
+  /** 치수 글자의 위치(기준점에서). 고정 구속에서는 고정한 좌표 */ at?: Pt
+  /** 간격띄우기가 만든 딸린 치수: 화면에 따로 그리지 않습니다 */ hide?: boolean
 }
 export type Geo = { pts: GP[]; cur: Curve[]; con: Con[] }
 
@@ -40,7 +43,8 @@ export function remove(g: Geo, ids: Set<string>): Geo {
   const before = new Set(g.cur.flatMap(ptsOf)), used = new Set(cur.flatMap(ptsOf))
   const pts = g.pts.filter((p) => !ids.has(p.id) && (used.has(p.id) || !before.has(p.id)))
   const alive = new Set([...pts.map((p) => p.id), ...cur.map((c) => c.id), 'O', 'X', 'Y'])
-  return { pts, cur, con: con0.filter((c) => c.refs.every((r) => alive.has(r))) }
+  const con = con0.filter((c) => c.refs.every((r) => alive.has(r))), held = new Set([...used, ...con.flatMap((c) => c.refs)])
+  return { pts: pts.filter((p) => held.has(p.id)), cur, con }
 }
 /** 점 b를 점 a에 합칩니다 (일치 구속). */
 export function merge(g: Geo, a: string, b: string): Geo {

@@ -145,7 +145,7 @@ export function misplaced(parts: Part[], S: Shapes, pose: Record<string, Pose>, 
 }
 
 // ---------- 조립 과제 ----------
-const sk = (id: string, offset: number, entities: any[]) => ({ id, type: 'sketch' as const, name: id, plane: 'XY' as const, offset, dir: 1 as const, entities })
+const sk = (id: string, offset: number, entities: any[]) => ({ id, type: 'sketch' as const, name: id, plane: 'XY' as const, offset, dir: 1 as const, geo: undefined!, entities })
 const ex = (id: string, sketchId: string, distance: number, op: 'add' | 'cut' = 'add') => ({ id, type: 'extrude' as const, name: id, sketchId, op, distance, through: op === 'cut', flip: false })
 const O: Pose = { p: [0, 0, 0], q: [0, 0, 0, 1] }
 const s2 = Math.SQRT1_2

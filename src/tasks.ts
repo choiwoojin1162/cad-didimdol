@@ -13,7 +13,7 @@ export type Task = {
 }
 
 const sk = (id: string, plane: PlaneName, offset: number, entities: Entity[]): Feature =>
-  ({ id, type: 'sketch', name: id, plane, offset, dir: 1, entities })
+  ({ id, type: 'sketch', name: id, plane, offset, dir: 1, geo: undefined!, entities })
 const rect = (x: number, y: number, w: number, h: number): Entity => ({ id: `r${x}${y}`, kind: 'rect', x, y, w, h })
 const circ = (cx: number, cy: number, d: number): Entity => ({ id: `c${cx}${cy}${d}`, kind: 'circle', cx, cy, d })
 const line = (...pts: [number, number][]): Entity => ({ id: 'l', kind: 'line', pts, closed: true })

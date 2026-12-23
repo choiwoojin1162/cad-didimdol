@@ -1,6 +1,6 @@
 // 겹쳐 그린 선에서 닫힌 영역을 찾습니다. 선끼리 만나는 곳을 모두 자르고, 왼쪽으로 돌며 한 바퀴씩 따라갑니다.
 import type { Pt } from '../types.ts'
-import { look, type Geo } from './geo.ts'
+import { BASE, look, type Curve, type Geo, type Look } from './geo.ts'
 
 /** 자른 조각. 호는 중심과 각도(반시계, a0 < a1)를 가집니다. */
 type Seg = { id: string; a: Pt; b: Pt; c?: Pt; r?: number; a0?: number; a1?: number }
@@ -56,15 +56,38 @@ function meet(a: Seg, b: Seg): Pt[] {
 }
 export function segsOf(g: Geo): Seg[] {
   const L = look(g)
-  return g.cur.filter((c) => !c.aux).flatMap((c): Seg[] => {
+  return g.cur.filter((c) => !c.aux).flatMap((c) => segOf(L, c))
+}
+function segOf(L: Look, c: Curve): Seg[] {
     if (c.kind === 'line') return [{ id: c.id, a: L.p(c.a), b: L.p(c.b) }]
     const m = L.p(c.c), r = L.r(c)
     if (r < EPS) return []
     if (c.kind === 'circle') return [0, 1].map((i) => ({ id: c.id, c: m, r, a0: i * Math.PI, a1: (i + 1) * Math.PI, a: on(m, r, i * Math.PI), b: on(m, r, (i + 1) * Math.PI) }))
     const a = L.p(c.a), b = L.p(c.b), a0 = Math.atan2(a[1] - m[1], a[0] - m[0]), a1 = wrap(Math.atan2(b[1] - m[1], b[0] - m[0]), a0 + 1e-9)
     return [{ id: c.id, c: m, r, a0, a1, a, b }]
-  })
 }
+const partAt = (s: Seg, t: number): Pt => (s.c ? on(s.c, s.r!, s.a0! + (s.a1! - s.a0!) * t) : [s.a[0] + (s.b[0] - s.a[0]) * t, s.a[1] + (s.b[1] - s.a[1]) * t])
+/** 곡선 위의 위치 t(0~1, 원은 한 바퀴)에 있는 점 */
+export function pointAt(g: Geo, id: string, t: number): Pt { const s = segOf(look(g), look(g).c(id)), k = Math.min(s.length - 1, Math.floor((((t % 1) + 1) % 1 || (t === 1 && s.length === 1 ? 1 : 0)) * s.length)); return partAt(s[k], (((t % 1) + 1) % 1 || (t === 1 && s.length === 1 ? 1 : 0)) * s.length - k) }
+/** 다른 선과 만나는 곳들 */
+export function cuts(g: Geo, id: string): { t: number; p: Pt; by: string }[] {
+  const L = look(g), mine = segOf(L, L.c(id)), out: { t: number; p: Pt; by: string }[] = []
+  for (const o of [...BASE.cur, ...g.cur]) if (o.id !== id) for (const q of segOf(L, o)) mine.forEach((s, i) => { for (const p of meet(s, q)) { const t = (i + where(s, p)!) / mine.length; if (!out.some((r) => near(r.p, p) && r.by === o.id)) out.push({ t, p, by: o.id }) } })
+  return out.sort((a, b) => a.t - b.t)
+}
+/** 점에서 가장 가까운 곡선 위의 점과 거리 */
+export function closest(g: Geo, id: string, p: Pt, endless = false): { p: Pt; t: number; d: number } {
+  const L = look(g), s = segOf(L, L.c(id)); let best = { p, t: 0, d: Infinity }
+  s.forEach((q, i) => {
+    let t: number
+    if (!q.c) { const d = sub(q.b, q.a), n = dot(d, d) || 1; t = dot(sub(p, q.a), d) / n; if (!endless) t = Math.min(1, Math.max(0, t)) }
+    else { const w = q.a1! - q.a0!, m = q.a0! + w / 2, a = wrap(Math.atan2(p[1] - q.c[1], p[0] - q.c[0]), m - Math.PI); t = Math.min(1, Math.max(0, (a - q.a0!) / w)) }
+    const at = partAt(q, t), d = Math.hypot(...sub(at, p)); if (d < best.d) best = { p: at, t: (i + t) / s.length, d }
+  })
+  return best
+}
+/** 곡선 하나를 화면에 그릴 점들 */
+export const stroke = (g: Geo, id: string, from = 0, to = 1): Pt[] => { const c = look(g).c(id); if (c.kind === 'line') return [pointAt(g, id, from), from === 0 && to === 1 ? look(g).p(c.b) : pointAt(g, id, to)]; const n = Math.max(4, Math.ceil(64 * (to - from))); const L = look(g), s = segOf(L, c); return s.length ? Array.from({ length: n + 1 }, (_, i) => { const t = (from + ((to - from) * i) / n) * s.length, k = Math.floor(t) % s.length; return i === n && to === 1 && s.length === 1 ? s[0].b : partAt(s[k], t - Math.floor(t)) }) : [] }
 type Half = { e: number; rev: boolean; from: number; to: number; ang: number; bend: number; next: number; loop: number }
 
 export function regions(g: Geo): Found {

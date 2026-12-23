@@ -13,7 +13,7 @@ export type Entity =
 /** 면이 어디서 나온 것인지. 앞 작업의 치수가 바뀌면 그 면을 따라갑니다. */
 export type Link = { f: string; side: 'start' | 'end' } | { f: string; curve: string }
 export type FaceRef = { plane: PlaneName; offset: number; dir: 1 | -1; link?: Link }
-type Base = { id: string; name: string; /** 억제: 지우지 않고 계산에서만 뺍니다 */ off?: boolean }
+type Base = { id: string; name: string; /** 억제: 지우지 않고 계산에서만 뺍니다 */ off?: boolean; /** 숫자 칸에 넣은 식 (칸 이름 -> 식) */ ex?: Record<string, string> }
 export type SketchFeature = Base & FaceRef & { type: 'sketch'; geo: Geo; /** 예전 형식. 열 때 geo로 옮깁니다 */ entities?: Entity[] }
 type FromSketch = { sketchId: string; op: 'add' | 'cut' | 'int'; /** 고른 영역. 없으면 저절로 고릅니다 */ pick?: string[] }
 export type ExtrudeFeature = Base & FromSketch & {

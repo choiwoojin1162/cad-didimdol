@@ -148,14 +148,18 @@ const r7 = (x: number) => { const q = Math.round(x * 1e7) / 1e7; return q === 0 
 function write(g: Geo, S: Sys, v: Float64Array): Geo {
   return { ...g, pts: g.pts.map((p) => { const i = S.at.get(p.id)!; return p.fixed ? p : { ...p, x: r7(v[i]), y: r7(v[i + 1]) } }), cur: g.cur.map((c) => (c.kind === 'circle' && !c.proj ? { ...c, r: r7(v[S.at.get(c.id)!]) } : c)) }
 }
-const sane = (g: Geo) => g.cur.every((c) => c.kind !== 'circle' || c.r > 1e-4)
+/** 선이나 원이 한 점으로 쪼그라든 답은 답으로 치지 않습니다 */
+const sane = (g: Geo, from: Geo) => {
+  const at = (q: Geo) => new Map([...BASE.pts, ...q.pts].map((p) => [p.id, p])), A = at(from), B = at(g), L = (m: typeof A, a: string, b: string) => Math.hypot(m.get(a)!.x - m.get(b)!.x, m.get(a)!.y - m.get(b)!.y)
+  return g.cur.every((c) => (c.kind === 'circle' ? c.r > 1e-4 : c.kind === 'line' ? L(B, c.a, c.b) > 1e-4 || L(A, c.a, c.b) < 1e-4 : L(B, c.c, c.a) > 1e-4))
+}
 
 /** 구속을 모두 만족하게 고친 스케치. 만족할 수 없으면 null이고 원래 것은 그대로입니다. */
 export function solve(g: Geo): Geo | null {
   const S = compile(g), v = S.v.slice()
   if (!newton(S, v)) return null
   const out = write(g, S, v)
-  return sane(out) ? out : null
+  return sane(out, g) ? out : null
 }
 /** 치수를 한 번에 크게 바꾸면 모양이 뒤집힐 수 있어 나누어 다가갑니다. */
 export function setValue(g: Geo, id: string, v: number): Geo | null {
@@ -173,13 +177,13 @@ export function drag(g: Geo, to: Record<string, Pt>, radius?: { id: string; r: n
   if (radius) pull(S.at.get(radius.id)!, radius.r)
   if (!newton(S, v, w)) return g
   const out = write(g, S, v)
-  return sane(out) ? out : g
+  return sane(out, g) ? out : g
 }
 
-export type State = { dof: number; /** 아직 움직일 수 있는 점과 원 */ loose: Set<string>; /** 다른 구속만으로 이미 정해진 구속 */ redundant: string[] }
+export type State = { dof: number; /** 아직 움직일 수 있는 점과 원 */ loose: Set<string>; /** 다른 구속만으로 이미 정해진 구속 */ redundant: string[]; /** 점마다 움직일 수 있는 방향(가로, 세로) */ way: Map<string, [boolean, boolean]> }
 /** 남은 자유도와, 어떤 도형이 아직 정해지지 않았는지 */
 export function diagnose(g: Geo): State {
-  const S = compile(g), J = jacobian(S, S.v), Q: Float64Array[] = [], extra = new Map<string, boolean>()
+  const S = compile(g), J = jacobian(S, S.v), Q: Float64Array[] = [], extra = new Map<string, boolean>(), way: State['way'] = new Map()
   J.forEach((row, e) => {
     const L = Math.hypot(...row), q = row.map((x) => x / (L || 1))
     for (let pass = 0; pass < 2; pass++) for (const b of Q) { let d = 0; for (let k = 0; k < S.n; k++) d += q[k] * b[k]; if (d) for (let k = 0; k < S.n; k++) q[k] -= d * b[k] }
@@ -188,22 +192,42 @@ export function diagnose(g: Geo): State {
     if (fresh) Q.push(q.map((x) => x / rest))
   })
   const loose = new Set<string>()
-  for (let i = 0; i < S.n; i++) { let s = 0; for (const b of Q) s += b[i] * b[i]; if (s < 1 - 1e-6) loose.add(S.owner[i]) }
-  return { dof: S.n - Q.length, loose, redundant: [...extra].filter(([, x]) => x).map(([id]) => id) }
+  for (let i = 0; i < S.n; i++) { let s = 0; for (const b of Q) s += b[i] * b[i]; if (s < 1 - 1e-6) { const id = S.owner[i], w = way.get(id) ?? [false, false]; loose.add(id); w[i - S.at.get(id)!] = true; way.set(id, w) } }
+  return { dof: S.n - Q.length, loose, redundant: [...extra].filter(([, x]) => x).map(([id]) => id), way }
+}
+/** 지금 있는 구속만으로 이미 값이 정해진 치수인지 (넣으면 참조 치수가 될 것) */
+export function implied(g: Geo, cons: Con[]): boolean[] {
+  const S = compile({ ...g, con: [...g.con, ...cons] }), J = jacobian(S, S.v), mine = new Set(cons.map((c) => c.id)), Q: Float64Array[] = [], out = new Map(cons.map((c) => [c.id, true]))
+  const left = (row: Float64Array) => { const L = Math.hypot(...row) || 1, q = row.map((x) => x / L); for (let pass = 0; pass < 2; pass++) for (const b of Q) { let d = 0; for (let k = 0; k < S.n; k++) d += q[k] * b[k]; if (d) for (let k = 0; k < S.n; k++) q[k] -= d * b[k] } return { q, rest: Math.hypot(...q) } }
+  J.forEach((row, e) => { if (mine.has(S.eqs[e].con)) return; const { q, rest } = left(row); if (rest > 1e-6) Q.push(q.map((x) => x / rest)) })
+  J.forEach((row, e) => { const id = S.eqs[e].con; if (mine.has(id) && left(row).rest > 1e-6) out.set(id, false) })
+  return cons.map((c) => out.get(c.id)!)
+}
+/** 저절로 붙이는 구속: 이미 정해졌거나 모순이면 조용히 넘어갑니다. */
+export function quiet(g: Geo, k: Con): Geo {
+  const s = solve({ ...g, con: [...g.con, k] })
+  return s && !diagnose(s).redundant.includes(k.id) ? s : g
 }
 export const curveLoose = (c: Curve, s: State) => (c.kind === 'line' ? [c.a, c.b] : c.kind === 'arc' ? [c.a, c.b, c.c] : [c.c, c.id]).some((p) => s.loose.has(p))
 
 export type Added = { ok: true; g: Geo } | { ok: false; why: 'redundant' | 'conflict'; with: string[] }
+/** 누운 선에 [수직]을 걸면 길이가 0으로 줄지 않게 먼저 세워 봅니다. */
+function turn(g: Geo, k: Con): Geo {
+  if ((k.type !== 'hor' && k.type !== 'ver') || k.refs.length !== 1) return g
+  const c = g.cur.find((q) => q.id === k.refs[0]), P = (id: string) => [...BASE.pts, ...g.pts].find((p) => p.id === id)!
+  if (c?.kind !== 'line') return g
+  const a = P(c.a), b = P(c.b), dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy), up = k.type === 'ver'
+  return (up ? Math.abs(dy) > Math.abs(dx) : Math.abs(dx) > Math.abs(dy)) ? g : drag(g, { [c.b]: up ? [a.x, a.y + (dy < 0 ? -L : L)] : [a.x + (dx < 0 ? -L : L), a.y] })
+}
 /** 구속을 더해 봅니다. 이미 정해진 것이거나 모순이면 원래대로 두고, 얽힌 구속을 알려 줍니다. */
 export function addCon(g: Geo, k: Con): Added {
-  const s = solve({ ...g, con: [...g.con, k] })
-  const extra = s && diagnose(s).redundant.includes(k.id)
+  const put = (q: Geo) => { const t = turn(q, k); return { ...t, con: [...t.con, k] } }
+  const s = solve(put(g)), extra = s && diagnose(s).redundant.includes(k.id)
   if (s && !extra) return { ok: true, g: s }
   const mix = g.con.filter((c) => {
     if (c.ref) return false
-    const less = { ...g, con: [...g.con.filter((q) => q.id !== c.id), k] }
-    if (!s) return !!solve(less)
-    return !diagnose(less).redundant.includes(k.id)
+    const less = put({ ...g, con: g.con.filter((q) => q.id !== c.id) })
+    return s ? !diagnose(less).redundant.includes(k.id) : !!solve(less)
   }).map((c) => c.id)
   return { ok: false, why: s ? 'redundant' : 'conflict', with: mix }
 }
