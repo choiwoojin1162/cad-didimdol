@@ -257,7 +257,8 @@ export function Sketcher(P: Props) {
     svg.current!.setPointerCapture(e.pointerId)
     if (e.button !== 0) { e.preventDefault(); drag.current = { pan: [e.clientX, e.clientY], view, menu: e.button === 2 }; return }
     const p = raw(e), extra = e.shiftKey || e.ctrlKey, con = (e.target as Element).closest('[data-con]')?.getAttribute('data-con')
-    if (con && (tool === 'select' || tool === 'dim') && !draft) { const k = g.con.find((c) => c.id === con)!; onSel([con]); drag.current = { label: k, from: p, at: isDim(k) ? k.at ?? null : null, client: [e.clientX, e.clientY] }; return }
+    // 치수선이 도형과 겹치면 도형이 먼저입니다. 숫자를 직접 누른 때만 치수가 먼저입니다.
+    if (con && (tool === 'select' || tool === 'dim') && !draft && !picks.length && ((e.target as Element).tagName === 'text' || !find(p))) { const k = g.con.find((c) => c.id === con)!; onSel([con]); drag.current = { label: k, from: p, at: isDim(k) ? k.at ?? null : null, client: [e.clientX, e.clientY] }; return }
     if (tool === 'select') {
       const id = find(p)
       if (!id) { if (!extra) onSel([]); drag.current = { box: p, extra }; return }
