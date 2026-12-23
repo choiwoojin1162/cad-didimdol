@@ -1,7 +1,7 @@
 import type { Api } from './worker.ts'
 // 계산 엔진(웹 워커). 한 작업이 너무 오래 걸리거나 엔진이 죽으면 새로 켜서 화면이 영영 멈추지 않게 합니다.
 type Job = { res: (v: any) => void; rej: (e: Error) => void; fn: string }
-const LIMIT = 15000
+const LIMIT = 15000, FULL = 700 * 1024 * 1024
 let w: Worker, n = 0, timer = 0, warm = false
 const waiting = new Map<number, Job>()
 
@@ -20,13 +20,15 @@ function watch() {
 }
 function start() {
   warm = false
-  w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+  const from = w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
   w.onmessage = (e) => {
     if (!warm) { warm = true; watch() }
     if (e.data.warm) return // 엔진 준비 끝: 이제부터 15초를 잽니다
     const p = waiting.get(e.data.id)
     waiting.delete(e.data.id)
     watch()
+    // 형상 엔진은 쓴 메모리를 스스로 돌려주지 않습니다. 많이 쌓이면 쉬는 틈에 새로 켭니다.
+    if (e.data.heap > FULL && !waiting.size) setTimeout(() => { if (!waiting.size && w === from) restart('refresh') }, 1500)
     if (e.data.error) {
       p?.rej(new Error(e.data.error))
       // 엔진 내부가 깨진 오류는 다음 계산도 모두 실패하므로 새로 켭니다

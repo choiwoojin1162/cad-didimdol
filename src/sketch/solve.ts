@@ -154,7 +154,9 @@ function tidy(S: Sys, v: Float64Array): Float64Array {
 }
 function write(g: Geo, S: Sys, raw: Float64Array): Geo {
   const v = tidy(S, raw)
-  return { ...g, pts: g.pts.map((p) => { const i = S.at.get(p.id)!; return p.fixed ? p : { ...p, x: r7(v[i]), y: r7(v[i + 1]) } }), cur: g.cur.map((c) => (c.kind === 'circle' && !c.proj ? { ...c, r: r7(v[S.at.get(c.id)!]) } : c)) }
+  const out = { ...g, pts: g.pts.map((p) => { const i = S.at.get(p.id)!; return p.fixed ? p : { ...p, x: r7(v[i]), y: r7(v[i + 1]) } }), cur: g.cur.map((c) => (c.kind === 'circle' && !c.proj ? { ...c, r: r7(v[S.at.get(c.id)!]) } : c)) }
+  // 괄호 치수(참조)는 재기만 하므로 모양이 바뀔 때마다 다시 잽니다
+  return g.con.some((c) => c.ref && isDim(c)) ? { ...out, con: out.con.map((c) => { if (!c.ref || !isDim(c)) return c; const m = measure(out, c); return Number.isFinite(m) ? { ...c, v: r7(c.type === 'ang' ? m : Math.abs(m)) } : c }) } : out
 }
 /** 선이나 원이 한 점으로 쪼그라든 답은 답으로 치지 않습니다 */
 const sane = (g: Geo, from: Geo) => {
@@ -176,7 +178,7 @@ function stay(g: Geo, k: Con): string[] {
   const L = look(g), pts = (r: string) => (L.isPt(r) ? [r] : ptsOf(L.c(r))), low = (l: string[]) => l.reduce((s, p) => s + L.p(p)[0] + L.p(p)[1], 0) / l.length
   if (k.type === 'dia' || k.type === 'rad') return [(L.c(k.refs[0]) as Curve & { kind: 'circle' }).c]
   if (k.type === 'ang') return pts(k.refs[0])
-  const [a, b] = k.type === 'len' ? pts(k.refs[0]).map((p) => [p]) : [pts(k.refs[0]), pts(k.refs[1])]
+  const [a, b] = k.refs.length === 1 ? pts(k.refs[0]).map((p) => [p]) : [pts(k.refs[0]), pts(k.refs[1])]
   return low(a) <= low(b) ? a : b
 }
 /** 치수를 한 번에 크게 바꾸면 모양이 뒤집힐 수 있어 나누어 다가갑니다. */

@@ -105,7 +105,7 @@ export function regions(g: Geo): Found {
     cut.sort((a, b) => a - b)
     for (let k = 1; k < cut.length; k++) {
       const e = part(s, cut[k - 1], cut[k]), long = s.c ? s.r! * (e.a1! - e.a0!) : Math.hypot(...sub(e.b, e.a))
-      if (long < 2 * EPS) continue
+      if (long < EPS) continue // 꼭짓점을 합치는 거리와 같아야 선이 끊기지 않습니다
       const u = vert(e.a), w = vert(e.b), m = half(e)
       // 똑같이 겹친 조각은 하나만 남깁니다
       if (!edges.some((q) => ((q.u === u && q.w === w) || (q.u === w && q.w === u)) && near(half(q), m))) edges.push({ ...e, u, w })
@@ -160,16 +160,19 @@ export function regions(g: Geo): Found {
     if (ids.size === 1 && first.c) return { start: V[H[hs[0]].from], steps: [], circle: { c: first.c, r: first.r! } }
     // 같은 선이 이어지면 한 조각으로 합칩니다. 시작은 선이 바뀌는 곳으로 잡습니다.
     const at = Math.max(0, hs.findIndex((k, i) => live[H[k].e].id !== live[H[hs[(i + hs.length - 1) % hs.length]].e].id)), run = [...hs.slice(at), ...hs.slice(0, at)]
-    let sweep = 0
+    let sweep = 0; const arcs = new Map<Step, { from: number; turn: number }>() // 합친 호가 어디서 얼마나 도는지
     run.forEach((k, i) => {
       const h = H[k], e = live[h.e], prev = i ? live[H[run[i - 1]].e] : null, last = steps.at(-1)
       if (prev?.id === e.id && last && (!e.c || H[run[i - 1]].rev === h.rev)) {
         sweep += e.c ? e.a1! - e.a0! : 0
         last.to = V[h.to]
         if (e.c) last.via = on(e.c, e.r!, (h.rev ? e.a0! : e.a1!) + ((h.rev ? 1 : -1) * sweep) / 2)
-      } else { sweep = e.c ? e.a1! - e.a0! : 0; steps.push({ id: e.id, to: V[h.to], ...(e.c ? { via: half(e), c: e.c, r: e.r } : {}) }) }
+        if (e.c) arcs.get(last)!.turn = (h.rev ? -1 : 1) * sweep
+      } else { sweep = e.c ? e.a1! - e.a0! : 0; steps.push({ id: e.id, to: V[h.to], ...(e.c ? { via: half(e), c: e.c, r: e.r } : {}) }); if (e.c) arcs.set(steps.at(-1)!, { from: h.rev ? e.a1! : e.a0!, turn: (h.rev ? -1 : 1) * sweep }) }
     })
-    return { start: V[H[run[0]].from], steps }
+    // 거의 한 바퀴인 호는 시작과 끝이 같아 그릴 수 없으므로 둘로 나눕니다 (원 두 개가 한 점에서 맞닿은 경우)
+    const cut = steps.flatMap((s): Step[] => { const q = arcs.get(s); if (!q || Math.abs(q.turn) < Math.PI * 1.5) return [s]; const p = (k: number) => on(s.c!, s.r!, q.from + q.turn * k); return [{ ...s, via: p(0.25), to: p(0.5) }, { ...s, via: p(0.75) }] })
+    return { start: V[H[run[0]].from], steps: cut }
   }
   const list = faces.map((f): Region & { f: number } => {
     const holes = rims.filter((r) => parent.get(of(r)) === f)

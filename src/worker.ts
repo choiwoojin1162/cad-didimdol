@@ -1,6 +1,6 @@
 import opencascade from 'replicad-opencascadejs'
 import wasmUrl from 'replicad-opencascadejs/wasm?url'
-import { setOC } from 'replicad'
+import { getOC, setOC } from 'replicad'
 import * as K from './kernel.ts'
 import type { Doc, PlaneName } from './types.ts'
 
@@ -30,6 +30,7 @@ self.onmessage = async (e: MessageEvent) => {
   const { id, fn, args } = e.data
   try {
     await ready
-    postMessage({ id, value: await (api as any)[fn](...args) })
+    const value = await (api as any)[fn](...args)
+    postMessage({ id, value, heap: (getOC() as any).HEAPU8?.length ?? 0 })
   } catch (err) { postMessage({ id, error: String(err) }) }
 }

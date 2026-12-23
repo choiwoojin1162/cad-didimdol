@@ -59,7 +59,7 @@ export type FeatureError = { featureId: string; code: ErrorCode }
 export type Metrics = { volume: number; area: number; size: [number, number, number]; min: [number, number, number]; solids: number; /** 무게중심 */ com: [number, number, number] }
 export type MeshData = {
   positions: Float32Array; normals: Float32Array; indices: Uint32Array
-  faceGroups: { start: number; count: number; faceId: number; /** 측정값 */ kind: string; area: number; n?: number[]; c: number[]; r?: number }[]
+  faceGroups: { start: number; count: number; faceId: number; /** 측정값 */ kind: string; area: number; n?: number[]; c: number[]; r?: number; /** 원기둥 축의 방향 */ axis?: number[] }[]
   edges: Float32Array
   edgeGroups: { start: number; count: number; mid: number[]; kind: string; len: number; r?: number; c?: number[]; dir?: number[] }[]
 }

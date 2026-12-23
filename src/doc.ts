@@ -67,8 +67,10 @@ export function linkOf(doc: Doc, r: FaceRef): FaceRef {
 // ---------- 식 ----------
 /** 사칙연산, 괄호, 거듭제곱, 이름. eval을 쓰지 않습니다. */
 export function calc(src: string, names: Record<string, number>): number | null {
-  const t = src.replace(/\s|mm|도|°/g, '').match(/\d*\.?\d+|[\p{L}_][\p{L}\p{N}_]*|[-+*/^(),]/gu) ?? []
-  if (t.join('') !== src.replace(/\s|mm|도|°/g, '')) return null
+  const all = src.match(/\d*\.?\d+(?:e[-+]?\d+)?|[\p{L}_][\p{L}\p{N}_]*|[-+*/^(),°]/gu) ?? []
+  if (all.join('') !== src.replace(/\s/g, '')) return null
+  // 단위는 값 바로 뒤에 홀로 있을 때만 뗍니다. '각도'나 'width_mm' 같은 이름은 그대로 둡니다.
+  const t = all.filter((k, i) => !(['mm', '도', '°'].includes(k) && i > 0 && /[\p{L}\p{N}_)]$/u.test(all[i - 1])))
   let i = 0
   const F: Record<string, (...a: number[]) => number> = { sqrt: Math.sqrt, abs: Math.abs, min: Math.min, max: Math.max, round: Math.round, sin: (a) => Math.sin((a * Math.PI) / 180), cos: (a) => Math.cos((a * Math.PI) / 180), tan: (a) => Math.tan((a * Math.PI) / 180) }
   const atom = (): number => {
@@ -99,14 +101,16 @@ export const nextDim = (doc: Doc) => { const have = names(doc); let i = 0; while
 /** 매개변수 → 식이 있는 치수 → 면 위치 순서로 다시 맞춥니다. 바뀐 것이 없으면 같은 객체를 돌려줍니다. */
 export function resolve(input: Doc): { doc: Doc; bad: string[] } {
   let doc = normalize(input)
-  const bad: string[] = []
-  const have = names(doc)
-  for (let pass = 0; pass < 6; pass++) {
+  let bad: string[] = []
+  const have = names(doc), most = Math.min(200, Object.keys(have).length + 2)
+  // 뒤에 있는 값을 앞에서 부를 수도 있어, 더 바뀌지 않을 때까지 되풀이합니다. 오류는 마지막 바퀴의 것만 남깁니다.
+  for (let pass = 0; pass < most; pass++) {
     let changed = false
+    bad = []
     doc = doc.map((f): Feature => {
       if (f.type === 'param') {
         const v = calc(f.expr, Object.fromEntries(Object.entries(have).filter(([k]) => k !== f.name)))
-        if (v === null) { if (!pass) bad.push(f.id); return f }
+        if (v === null) { bad.push(f.id); return f }
         if (Math.abs(v - f.v) < 1e-9) return f
         have[f.name] = v; changed = true
         return { ...f, v }
@@ -115,18 +119,19 @@ export function resolve(input: Doc): { doc: Doc; bad: string[] } {
         let q = f as Record<string, any>
         for (const [k, src] of Object.entries(f.ex ?? {})) {
           const v = calc(src, have)
-          if (v === null) { if (!pass) bad.push(f.id) } else if (Math.abs(v - q[k]) > 1e-9) { q = { ...q, [k]: v }; changed = true }
+          if (v === null) bad.push(f.id); else if (Math.abs(v - q[k]) > 1e-9) { q = { ...q, [k]: v }; changed = true }
         }
         return q as Feature
       }
       let g = f.geo
       for (const c of f.geo.con) if (c.expr && !c.ref) {
         const v = calc(c.expr, Object.fromEntries(Object.entries(have).filter(([k]) => k !== c.name)))
-        if (v === null) { if (!pass) bad.push(f.id); continue }
+        if (v === null || (c.type !== 'ang' && !(v > 0))) { bad.push(f.id); continue }
         if (Math.abs(v - c.v!) < 1e-9) continue
         const n = setValue(g, c.id, v)
-        if (!n) { if (!bad.includes(f.id)) bad.push(f.id); continue }
+        if (!n) { bad.push(f.id); continue }
         g = n; if (c.name) have[c.name] = v; changed = true
+        for (const r of n.con) if (r.ref && r.name && r.v !== undefined) have[r.name] = r.v
       }
       return g === f.geo ? f : { ...f, geo: g }
     })
@@ -142,7 +147,7 @@ export function resolve(input: Doc): { doc: Doc; bad: string[] } {
     else if (f.type === 'extrude' && f.to) { const to = at(f.to); out.push(to === f.to ? f : { ...f, to }) }
     else out.push(f)
   }
-  return { doc: out, bad }
+  return { doc: out, bad: [...new Set(bad)] }
 }
 
 /** 앞 스케치에서 투영한 점과 원을 지금 위치로 옮기고 다시 풉니다. 풀 수 없으면 null */
@@ -195,9 +200,10 @@ export function rename(doc: Doc, from: string, to: string): Doc {
 export function move(doc: Doc, id: string, by: -1 | 1): Doc | null {
   // 스케치는 그것을 쓴 작업에 붙어 다니므로, 트리에 보이는 줄 단위로 옮깁니다
   const rows: Feature[][] = [], owner = new Map<string, string>()
-  for (const f of doc) if ('sketchId' in f && !owner.has(f.sketchId)) owner.set(f.sketchId, f.id)
+  for (const f of doc) for (const s of [(f as any).sketchId, (f as any).toId, (f as any).pathId]) if (s && !owner.has(s) && doc.some((q) => q.id === s && q.type === 'sketch')) owner.set(s, f.id)
   for (const f of doc) { if (f.type === 'sketch' && owner.has(f.id)) continue; rows.push([...doc.filter((q) => owner.get(q.id) === f.id), f]) }
-  const i = rows.findIndex((r) => r.some((f) => f.id === id)), j = i + by
+  const i = rows.findIndex((r) => r.some((f) => f.id === id)); let j = i + by
+  while (rows[j]?.every((f) => f.type === 'param' || f.type === 'material')) j += by // 트리에 안 보이는 줄은 건너뜁니다
   if (i < 0 || j < 0 || j >= rows.length) return null
   ;[rows[i], rows[j]] = [rows[j], rows[i]]
   const out = rows.flat(), seen = new Set<string>(), have = new Set(doc.map((f) => f.id))

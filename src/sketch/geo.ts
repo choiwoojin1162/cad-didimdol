@@ -38,12 +38,16 @@ export const ptsOf = (c: Curve): string[] => (c.kind === 'line' ? [c.a, c.b] : c
 
 /** 선택한 것을 지우고, 거기에 걸린 구속과 아무도 쓰지 않는 점도 정리합니다. */
 export function remove(g: Geo, ids: Set<string>): Geo {
-  const con0 = g.con.filter((c) => !ids.has(c.id))
+  // 간격띄우기의 대표 치수를 지우면 화면에 안 보이는 딸린 치수도 함께 지웁니다
+  const lead = new Set(g.con.filter((c) => ids.has(c.id) && c.name).map((c) => c.name)), con0 = g.con.filter((c) => !ids.has(c.id) && !(c.hide && lead.has(c.expr)))
   const cur = g.cur.filter((c) => !ids.has(c.id) && !ptsOf(c).some((p) => ids.has(p)))
   const before = new Set(g.cur.flatMap(ptsOf)), used = new Set(cur.flatMap(ptsOf))
   const pts = g.pts.filter((p) => !ids.has(p.id) && (used.has(p.id) || !before.has(p.id)))
   const alive = new Set([...pts.map((p) => p.id), ...cur.map((c) => c.id), 'O', 'X', 'Y'])
-  const con = con0.filter((c) => c.refs.every((r) => alive.has(r))), held = new Set([...used, ...con.flatMap((c) => c.refs)])
+  let con = con0.filter((c) => c.refs.every((r) => alive.has(r)))
+  // 대표 치수가 걸린 선만 지웠으면 남은 것 가운데 하나가 대표가 됩니다
+  for (const c of con0) if (c.name && !con.includes(c)) { const heir = con.find((q) => q.hide && q.expr === c.name); if (heir) con = con.map((q) => { if (q !== heir) return q; const { expr, hide, ...r } = q; void expr; void hide; return { ...r, name: c.name } }) }
+  const held = new Set([...used, ...con.flatMap((c) => c.refs)])
   return { pts: pts.filter((p) => held.has(p.id)), cur, con }
 }
 /** 점 b를 점 a에 합칩니다 (일치 구속). */

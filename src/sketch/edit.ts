@@ -346,7 +346,7 @@ export function freePos(g: Geo, p: string, x: boolean): Geo {
 }
 export function setPos(g: Geo, p: string, x: boolean, v: number): Geo | null {
   const old = posCon(g, p, x)
-  if (old && old.type.startsWith('d') && v * (old.s?.[0] ?? 1) > 0) return setValue(g, old.id, Math.abs(v))
+  if (old && old.type.startsWith('d') && v * (old.s?.[0] ?? 1) * (old.refs[0] === 'O' ? 1 : -1) > 0) return setValue(g, old.id, Math.abs(v))
   const free = freePos(g, p, x), q = look(free).p(p), g1 = drag(free, { [p]: x ? [v, q[1]] : [q[0], v] })
   const r = addCon(g1, v === 0 ? { id: uid(), type: 'on', refs: [p, x ? 'Y' : 'X'] } : { id: uid(), type: x ? 'dx' : 'dy', refs: ['O', p], v: Math.abs(v), s: [Math.sign(v)] })
   return r.ok ? r.g : null
