@@ -1,3 +1,4 @@
+import type { Geo } from './sketch/geo.ts'
 export type PlaneName = 'XY' | 'XZ' | 'YZ'
 export type Pt = [number, number]
 /** 사용자가 확정한 치수 이름. 없는 치수는 아직 정해지지 않은 것(보라색)입니다. */
@@ -9,48 +10,58 @@ export type Entity =
   | ({ id: string; kind: 'slot'; cx: number; cy: number; l: number; d: number; v?: boolean } & Fix)
   | ({ id: string; kind: 'line'; pts: Pt[]; closed: boolean; hv?: ('H' | 'V' | '')[] } & Fix)
 
-export type SketchFeature = {
-  id: string; type: 'sketch'; name: string; plane: PlaneName; offset: number
-  /** 면 바깥 방향이 평면 법선과 같으면 1, 반대면 -1 */
-  dir: 1 | -1; entities: Entity[]
+/** 면이 어디서 나온 것인지. 앞 작업의 치수가 바뀌면 그 면을 따라갑니다. */
+export type Link = { f: string; side: 'start' | 'end' } | { f: string; curve: string }
+export type FaceRef = { plane: PlaneName; offset: number; dir: 1 | -1; link?: Link }
+type Base = { id: string; name: string; /** 억제: 지우지 않고 계산에서만 뺍니다 */ off?: boolean }
+export type SketchFeature = Base & FaceRef & { type: 'sketch'; geo: Geo; /** 예전 형식. 열 때 geo로 옮깁니다 */ entities?: Entity[] }
+type FromSketch = { sketchId: string; op: 'add' | 'cut' | 'int'; /** 고른 영역. 없으면 저절로 고릅니다 */ pick?: string[] }
+export type ExtrudeFeature = Base & FromSketch & {
+  type: 'extrude'; distance: number; through: boolean; flip: boolean; mid?: boolean
+  /** 반대쪽으로도 미는 거리 */ back?: number; /** 이 면까지 */ to?: FaceRef; /** 옆면 기울기(도). 양수면 끝이 넓어집니다 */ taper?: number
 }
-export type ExtrudeFeature = {
-  id: string; type: 'extrude'; name: string; sketchId: string; op: 'add' | 'cut'
-  distance: number; through: boolean; flip: boolean; mid?: boolean
-}
-export type RevolveFeature = {
-  id: string; type: 'revolve'; name: string; sketchId: string; op: 'add' | 'cut'
-  axis: 'V' | 'H'; angle: number
-}
-export type PatternFeature = {
-  id: string; type: 'pattern'; name: string; targetId: string; kind: 'rect' | 'circ'
+/** axis: 세로축 V, 가로축 H, 또는 스케치 선의 id */
+export type RevolveFeature = Base & FromSketch & { type: 'revolve'; axis: string; angle: number }
+export type LoftFeature = Base & { type: 'loft'; sketchId: string; toId: string; op: 'add' | 'cut' | 'int' }
+export type SweepFeature = Base & { type: 'sweep'; sketchId: string; pathId: string; op: 'add' | 'cut' | 'int' }
+export type PatternFeature = Base & {
+  type: 'pattern'; targetId: string; kind: 'rect' | 'circ'
   nx: number; dx: number; ny: number; dy: number; n: number; angle: number; cu: number; cv: number
 }
-export type MirrorFeature = { id: string; type: 'mirror'; name: string; targetId: string; axis: 'V' | 'H'; at: number }
-type EdgeWork<T> = { id: string; type: T; name: string; size: number; where: 'pick' | 'vertical' | 'top' | 'all'; edges: number[][] }
+export type MirrorFeature = Base & { type: 'mirror'; targetId: string; axis: 'V' | 'H'; at: number }
+type EdgeWork<T> = Base & { type: T; size: number; where: 'pick' | 'vertical' | 'top' | 'all'; edges: number[][] }
 export type EdgeFeature = EdgeWork<'fillet'> | EdgeWork<'chamfer'>
 /** 면 위의 한 점에 뚫는 구멍. u, v는 그 평면의 좌표입니다. */
-export type HoleFeature = {
-  id: string; type: 'hole'; name: string; plane: PlaneName; offset: number; dir: 1 | -1; u: number; v: number
-  d: number; through: boolean; depth: number; bore: boolean; bd: number; bdepth: number
+export type HoleKind = 'simple' | 'cbore' | 'csink' | 'tap'
+export type HoleFeature = Base & FaceRef & {
+  type: 'hole'; kind: HoleKind; u: number; v: number; d: number; through: boolean; depth: number
+  /** 자리파기·접시 머리의 지름과 깊이 */ bd: number; bdepth: number; /** 나사 규격 (M8 등) */ size?: string
+  /** 드릴 끝의 118도 뾰족한 바닥 */ tip?: boolean; /** 예전 형식 */ bore?: boolean
 }
-export type FaceRef = { plane: PlaneName; offset: number; dir: 1 | -1 }
-export type ShellFeature = { id: string; type: 'shell'; name: string; t: number; open: FaceRef[] }
-export type Feature = HoleFeature | ShellFeature | SketchFeature | ExtrudeFeature | RevolveFeature | PatternFeature | MirrorFeature | EdgeFeature
+export type ShellFeature = Base & { type: 'shell'; t: number; open: FaceRef[] }
+/** 작업평면: 기준면에서 d만큼 떨어진 평면. offset은 계산된 위치입니다. */
+export type PlaneFeature = Base & { type: 'plane'; plane: PlaneName; from: FaceRef; d: number; offset: number }
+/** 이름 붙인 숫자. 치수에 이름이나 식을 넣으면 함께 바뀝니다. */
+export type ParamFeature = Base & { type: 'param'; expr: string; v: number }
+/** 부품 끝 표식. 이 아래의 작업은 잠시 없는 것으로 봅니다. */
+export type EndMark = Base & { type: 'end' }
+export type MaterialFeature = Base & { type: 'material' }
+export type Solidish = ExtrudeFeature | RevolveFeature | LoftFeature | SweepFeature
+export type Feature = HoleFeature | ShellFeature | SketchFeature | Solidish | PatternFeature | MirrorFeature | EdgeFeature | PlaneFeature | ParamFeature | EndMark | MaterialFeature
 export type Doc = Feature[]
 
 export type ErrorCode =
-  | 'SKETCH_EMPTY' | 'SKETCH_OPEN' | 'SKETCH_INVALID' | 'SKETCH_MISSING' | 'REVOLVE_AXIS_CROSS'
+  | 'SKETCH_EMPTY' | 'SKETCH_OPEN' | 'PICK_LOST' | 'PATH_BAD' | 'LOFT_BAD' | 'TAPER_BAD' | 'TO_BAD' | 'EXPR_BAD' | 'CUT_INT' | 'SKETCH_MISSING' | 'REVOLVE_AXIS_CROSS'
   | 'CUT_NO_BODY' | 'CUT_NO_EFFECT' | 'CUT_ALL' | 'BAD_VALUE' | 'BODY_SPLIT' | 'KERNEL_FAIL'
   | 'TARGET_MISSING' | 'BAD_COUNT' | 'NO_BODY' | 'NO_EDGE' | 'EDGE_LOST' | 'EDGE_TOO_BIG' | 'BORE_SMALL' | 'FACE_LOST' | 'SHELL_FAIL'
 export type FeatureError = { featureId: string; code: ErrorCode }
 
-export type Metrics = { volume: number; area: number; size: [number, number, number]; min: [number, number, number]; solids: number }
+export type Metrics = { volume: number; area: number; size: [number, number, number]; min: [number, number, number]; solids: number; /** 무게중심 */ com: [number, number, number] }
 export type MeshData = {
   positions: Float32Array; normals: Float32Array; indices: Uint32Array
-  faceGroups: { start: number; count: number; faceId: number }[]
+  faceGroups: { start: number; count: number; faceId: number; /** 측정값 */ kind: string; area: number; n?: number[]; c: number[]; r?: number }[]
   edges: Float32Array
-  edgeGroups: { start: number; count: number; mid: number[] }[]
+  edgeGroups: { start: number; count: number; mid: number[]; kind: string; len: number; r?: number; c?: number[]; dir?: number[] }[]
 }
 export type BuildResult = { mesh: MeshData | null; metrics: Metrics | null; errors: FeatureError[] }
 

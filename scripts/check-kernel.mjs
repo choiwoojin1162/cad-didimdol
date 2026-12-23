@@ -52,7 +52,6 @@ const code = (n, d, c) => { const e = mk(d).errors; ok(`오류 코드 ${c}: ${n}
 const S = (e, plane = 'XY', offset = 0) => ({ id: 's', type: 'sketch', plane, offset, dir: 1, entities: e })
 const R = { id: 'r', kind: 'rect', x: 0, y: 0, w: 10, h: 10 }, E = { id: 'e', type: 'extrude', sketchId: 's', op: 'add', distance: 5 }
 code('열린 선', [S([{ id: 'l', kind: 'line', closed: false, pts: [[0, 0], [1, 0], [1, 1]] }]), E], 'SKETCH_OPEN')
-code('꼬인 선', [S([{ id: 'l', kind: 'line', closed: true, pts: [[0, 0], [10, 10], [10, 0], [0, 10]] }]), E], 'SKETCH_INVALID')
 code('빈 스케치', [S([]), E], 'SKETCH_EMPTY')
 code('축을 넘은 회전', [S([{ ...R, x: -5 }], 'XZ'), { id: 'e', type: 'revolve', sketchId: 's', op: 'add', axis: 'V', angle: 360 }], 'REVOLVE_AXIS_CROSS')
 code('몸체 없이 잘라내기', [S([R]), { ...E, op: 'cut' }], 'CUT_NO_BODY')
@@ -71,19 +70,54 @@ code('좁은 자리파기', [S([R]), E, H({ bore: true, bd: 3 })], 'BORE_SMALL')
 const sh = (t, offset = 5) => ({ id: 'q', type: 'shell', t, open: [{ plane: 'XY', offset, dir: 1 }] })
 ok('쉘은 안쪽으로 두께만 남김', near(K.metrics(mk([S([R]), E, sh(1)]).shape).volume, 500 - 8 * 8 * 4) && near(K.metrics(mk([S([R]), E, sh(1)]).shape).size[0], 10))
 code('두꺼운 쉘', [S([R]), E, sh(9)], 'SHELL_FAIL'); code('없는 면 쉘', [S([R]), E, sh(1, 77)], 'FACE_LOST')
-// 치수 확정
-const D = await import('../src/dims.ts')
-let q = { id: 'q', kind: 'rect', x: 0, y: 0, w: 30, h: 20 }
-ok('막 그린 사각형은 자유값 4개', D.freeCount(q) === 4); q = D.pin(D.pin(q, 'x'), 'y'); q = D.setDim(q, 'w', 60)
-ok('원점+가로 확정이면 자유값 1개', D.freeCount(q) === 1 && q.w === 60)
-let g1 = D.drag(q, { x: 1, y: 1 }, 7, 5); ok('끌면 정해지지 않은 세로만 변함', g1.e.w === 60 && g1.e.h === 25 && g1.moved)
-q = D.setDim(q, 'h', 40); ok('모두 확정되면 움직이지 않음', D.freeCount(q) === 0 && !D.drag(q, null, 5, 5).moved)
-let L = { id: 'l', kind: 'line', closed: true, pts: [[0, 0], [50, 0], [50, 12], [15, 12], [15, 35], [0, 35]] }
-L = D.pin(D.pin(L, 'X0'), 'Y0'); for (const [k, v] of [['L0', 60], ['L1', 10], ['L5', 40], ['L4', 10]]) L = D.setDim(L, k, v)
-ok('ㄴ자는 원점과 치수 4개로 완전히 정해짐', D.freeCount(L) === 0 && JSON.stringify(L.pts) === '[[0,0],[60,0],[60,10],[10,10],[10,40],[0,40]]', JSON.stringify(L.pts))
-ok('남는 치수는 참조가 되고 중복 입력은 거절', D.dimState(L, 'L2') === 'ref' && D.setDim(L, 'L2', 5) === null)
-ok('확정 치수를 바꾸면 따라 움직임', JSON.stringify(D.setDim(L, 'L0', 80).pts) === '[[0,0],[80,0],[80,10],[10,10],[10,40],[0,40]]')
-const rv = D.reverseLine({ id: 'l', kind: 'line', closed: false, pts: [[0, 0], [9, 0], [9, 4]], fix: { L0: true, X0: true } }); ok('선 뒤집기', rv.fix.L1 && rv.fix.X2 && D.dimValue(rv, 'L1') === 9)
+// ---------- 앞 작업을 바꾸면 뒤 작업이 따라오는지 ----------
+const { linkOf, resolve, calc, active, family, normalize } = await import('../src/doc.ts')
+const { upgrade } = await import('../src/sketch/geo.ts'), { regions } = await import('../src/sketch/regions.ts')
+const vol = (d) => { const r = mk(d); return r.errors.length ? NaN : K.metrics(r.shape).volume }, face = (plane, offset, dir = 1) => ({ plane, offset, dir })
+{ const base = [S([{ ...R, w: 40, h: 20 }]), { ...E, distance: 10 }], top = linkOf(normalize(base), face('XY', 10)), side = linkOf(normalize(base), face('YZ', 40)), bottom = linkOf(normalize(base), face('XY', 0, -1))
+  ok('고른 면이 어느 돌출의 면인지 앎', top.link?.side === 'end' && bottom.link?.side === 'start' && !!side.link?.curve)
+  const doc = [...base, { id: 's2', type: 'sketch', name: '', ...top, entities: [{ id: 'c', kind: 'circle', cx: 10, cy: 10, d: 8 }] }, { ...E, id: 'e2', sketchId: 's2', distance: 6 }, H({ ...top, u: 30, v: 10 }), { id: 's3', type: 'sketch', name: '', ...side, entities: [{ id: 'c', kind: 'circle', cx: 10, cy: 5, d: 4 }] }, { ...E, id: 'e3', sketchId: 's3', distance: 5 }]
+  const want = (h, w = 40) => w * 20 * h + pi * 16 * 6 - pi * 4 * h + pi * 4 * 5
+  ok('따라가기 전 부피', near(vol(doc), want(10)))
+  const thick = structuredClone(doc); thick[1].distance = 25; ok('바닥 두께를 바꾸면 윗면 원기둥과 구멍이 따라감', near(vol(thick), want(25)) && near(K.metrics(mk(thick).shape).size[2], 31))
+  const wide = structuredClone(doc); wide[0].entities[0].w = 55; ok('가로를 바꾸면 옆면 원기둥이 따라감', near(vol(wide), want(10, 55)) && near(K.metrics(mk(wide).shape).size[0], 60))
+  const box = [...base, { id: 'q', type: 'shell', t: 1, open: [top] }]; box[1] = { ...box[1], distance: 30 }; ok('쉘로 연 면도 따라감', near(vol(box), 40 * 20 * 30 - 38 * 18 * 29))
+  const to = [...base, { id: 'pl', type: 'plane', name: '', plane: 'XY', from: top, d: 15, offset: 25 }, { id: 's4', type: 'sketch', name: '', ...face('XY', 25), link: { f: 'pl', side: 'end' }, entities: [R] }, { ...E, id: 'e4', sketchId: 's4', to: top }]
+  ok('작업평면에서 면까지 돌출', near(vol(to), 8000 + 100 * 15)); to[1] = { ...to[1], distance: 20 }; ok('작업평면도 바닥 두께를 따라감', near(vol(to), 16000 + 100 * 15) && near(K.metrics(mk(to).shape).size[2], 35)) }
+// 돌출 범위와 기울기
+ok('양쪽 거리가 다른 돌출', near(vol([S([R]), { ...E, distance: 5, back: 7 }]), 1200) && near(K.metrics(mk([S([R]), { ...E, distance: 5, back: 7 }]).shape).min[2], -7))
+{ const k = 10 * Math.tan(5 * pi / 180), frus = (a, b, h) => h * (a * a + a * b + b * b) / 3
+  for (const [n, o, sign] of [['위로', {}, 1], ['아래로', { flip: true }, 1], ['좁아지게', { taper: -5 }, -1]]) { const v = vol([S([R]), { ...E, distance: 10, taper: 5, ...o }]); ok(`테이퍼 5도 ${n}`, near(v, frus(10, 10 + 2 * k * sign, 10)), String(v)) }
+  const c = vol([S([{ id: 'c', kind: 'circle', cx: 0, cy: 0, d: 20 }], 'XZ'), { ...E, distance: 10, taper: -5 }]); ok('원뿔대 테이퍼', near(c, pi * 10 * (100 + 10 * (10 - k) + (10 - k) ** 2) / 3), String(c)) }
+ok('교차', near(vol([S([R]), E, { ...S([{ ...R, x: 5 }]), id: 's2' }, { ...E, id: 'e2', sketchId: 's2', op: 'int' }]), 250))
+// 구멍 종류 (모든 방향에서)
+{ const cone = (R0, r, h) => pi * h * (R0 * R0 + R0 * r + r * r) / 3, HH = (o) => H({ kind: 'simple', ...o })
+  ok('접시 머리 구멍', near(vol([S([R]), E, HH({ kind: 'csink', bd: 8 })]), 500 - pi * 4 * 5 - (cone(4, 2, 2) - pi * 4 * 2)))
+  ok('드릴 끝이 뾰족한 막힌 구멍', near(vol([S([R]), E, HH({ through: false, depth: 3, tip: true })]), 500 - pi * 4 * 3 - pi * 4 * (2 / Math.tan(59 * pi / 180)) / 3))
+  ok('탭 구멍', near(vol([S([R]), E, HH({ kind: 'tap', size: 'M5', d: 4.2 })]), 500 - pi * 2.1 ** 2 * 5))
+  for (const [pl, off, dir, u, v] of [['XY', 0, -1, 5, 5], ['XY', 10, 1, 5, 5], ['XZ', 0, 1, 5, 5], ['XZ', -10, -1, 5, 5], ['YZ', 0, -1, 5, 5], ['YZ', 10, 1, 5, 5]]) { const x = vol([S([R]), { ...E, distance: 10 }, HH({ plane: pl, offset: off, dir, u, v, kind: 'cbore', through: false, depth: 6, bd: 6, bdepth: 2 })]); ok(`${pl}${dir > 0 ? '+' : '-'} 면 자리파기`, near(x, 1000 - pi * 4 * 6 - pi * 5 * 2), String(x)) } }
+// 로프트, 스윕, 아무 선이나 축으로 회전
+ok('로프트: 사각뿔대', near(vol([S([R]), { ...S([{ ...R, x: 2, y: 2, w: 6, h: 6 }], 'XY', 9), id: 's2' }, { id: 'l', type: 'loft', sketchId: 's', toId: 's2', op: 'add' }]), 9 * (100 + 60 + 36) / 3))
+code('같은 평면 로프트', [S([R]), { ...S([R]), id: 's2' }, { id: 'l', type: 'loft', sketchId: 's', toId: 's2', op: 'add' }], 'LOFT_BAD')
+{ const path = { id: 's2', type: 'sketch', name: '', plane: 'XZ', offset: 0, dir: 1, geo: { pts: [['a', 0, 0], ['b', 0, 20], ['m', 15, 20], ['c', 15, 35], ['d', 30, 35]].map(([id, x, y]) => ({ id, x, y })), cur: [{ id: '1', kind: 'line', a: 'a', b: 'b' }, { id: '2', kind: 'arc', c: 'm', a: 'c', b: 'b' }, { id: '3', kind: 'line', a: 'c', b: 'd' }], con: [] } }
+  const v = vol([S([{ id: 'c', kind: 'circle', cx: 0, cy: 0, d: 6 }]), path, { id: 'w', type: 'sweep', sketchId: 's', pathId: 's2', op: 'add' }]); ok('스윕: 굽은 봉', near(v, pi * 9 * (20 + 15 * pi / 2 + 15)), String(v))
+  code('끊긴 경로', [S([{ id: 'c', kind: 'circle', cx: 0, cy: 0, d: 6 }]), { ...path, geo: { ...path.geo, cur: path.geo.cur.filter((c) => c.id !== '2') } }, { id: 'w', type: 'sweep', sketchId: 's', pathId: 's2', op: 'add' }], 'PATH_BAD') }
+{ const g = upgrade([{ ...R, x: 10 }]); g.pts.push({ id: 'z1', x: 5, y: 0 }, { id: 'z2', x: 5, y: 9 }); g.cur.push({ id: 'ax', kind: 'line', a: 'z1', b: 'z2', aux: true }); ok('보조선을 축으로 회전', near(vol([{ ...S([]), plane: 'XZ', entities: undefined, geo: g }, { id: 'e', type: 'revolve', sketchId: 's', op: 'add', axis: 'ax', angle: 360 }]), pi * (225 - 25) * 10)) }
+// 겹친 스케치에서 영역 고르기
+{ const two = [{ ...R, w: 20 }, { ...R, id: 'r2', x: 10, w: 20 }], ks = regions(upgrade(two)).regions; ok('영역 하나만 돌출', ks.length === 3 && near(vol([S(two), { ...E, pick: [ks[0].key] }]), 500) && near(vol([S(two), E]), 1500)); code('사라진 영역', [S(two), { ...E, pick: ['없음'] }], 'PICK_LOST') }
+// 억제, 부품 끝, 식
+{ const doc = [S([{ ...R, w: 40, fix: { w: true, h: true, x: true, y: true } }]), E, H(), { id: 'p', type: 'pattern', targetId: 'h', kind: 'rect', nx: 3, dx: 10, ny: 1, dy: 0 }]
+  ok('억제하면 딸린 패턴도 빠짐', near(vol(doc.map((f) => (f.id === 'h' ? { ...f, off: true } : f))), 2000)); ok('부품 끝 위쪽만 계산', near(vol([...doc.slice(0, 3), { id: 'end', type: 'end', name: '' }, doc[3]]), 2000 - pi * 4 * 5)); ok('딸린 작업 찾기', [...family(normalize(doc), 'h')].join() === 'h,p')
+  const N = normalize(doc), con = N[0].geo.con.find((c) => c.v === 40), P = (v) => [{ id: 'v', type: 'param', name: '폭', expr: String(v), v }, { ...N[0], geo: { ...N[0].geo, con: N[0].geo.con.map((c) => (c === con ? { ...c, expr: '폭*2 + 10' } : c.v === 10 ? { ...c, expr: `${con.name}/4` } : c)) } }, N[1]]
+  const r = resolve(P(20)); ok('매개변수와 식', near(vol(P(20)), 50 * 12.5 * 5) && !r.bad.length, String(vol(P(20)))); ok('식 계산기', calc('2*(3+4)^2/7 - -1', {}) === 15 && calc('가로 / 2 mm', { 가로: 9 }) === 4.5 && calc('sqrt(16)+max(1, 2)', {}) === 6 && calc('constructor', {}) === null && calc('1 +', {}) === null && calc('alert(1)', {}) === null) }
+// 두 번째 계산은 앞부분을 다시 쓰되, 답은 처음부터 계산한 것과 같아야 합니다
+{ const d = structuredClone(TASKS.find((t) => t.id === 'rib').answer), a = vol(d); vol(TASKS[0].answer); vol(d); const t0 = performance.now(); d.at(-2).through = true; d[1].distance = 50; const b2 = vol(d), t1 = performance.now(); d[1].distance = 60; const c1 = vol(d); vol(TASKS[0].answer); ok('이어서 계산해도 결과가 같음', near(a, b2, 1e-9) && near(c1, vol(d), 1e-9) && c1 !== a, `${(t1 - t0).toFixed(0)}ms`) }
+// 측정값과 단면
+{ const m = K.meshOf(mk(TASKS.find((t) => t.id === 'plate').answer).shape), c = m.edgeGroups.find((g) => g.kind === 'CIRCLE'), f = m.faceGroups.find((g) => g.kind === 'CYLINDRE')
+  ok('모서리·면 측정값', near(c.r, 8) && near(c.len, 16 * pi) && c.c.slice(0, 2).every((v) => Math.abs(v) < 1e-3) && near(f.r, 8) && near(f.area, 160 * pi) && m.edgeGroups.some((g) => near(g.len, 80)), JSON.stringify([c.r, c.c, f.r]))
+  const cut = K.section(TASKS.find((t) => t.id === 'plate').answer, 'XZ', 0, false); ok('단면 보기: 잘린 면이 채워짐', cut.faceGroups.some((g) => g.kind === 'PLANE' && Math.abs(g.n[1]) > 0.99 && near(g.area, (80 - 16) / 2 * 10)), cut.faceGroups.map((g) => g.area.toFixed(0)).join())
+  ok('무게중심', K.metrics(mk([S([R]), E]).shape).com.every((v, i) => near(v, [5, 5, 2.5][i]))) }
+void active
 // 조립: 구속 풀이, 간섭, STEP
 const A = await import('../src/assembly.ts')
 const setup = (docs) => {
