@@ -3,7 +3,7 @@ import type { Doc, MeshData, Pt, SketchFeature } from './types.ts'
 import { BASE, isDim, look, ptsOf, type Con, type Curve, type Geo, type GeoType } from './sketch/geo.ts'
 import { curveLoose, diagnose, drag as pull, measure } from './sketch/solve.ts'
 import { closest, flat, regions, stroke } from './sketch/regions.ts'
-import { addDim, atOrigin, CLICKS, CON, conFor, dimFor, extend, join, mirror, offset, outward, Pen, piece, round, segment, shape, tangentCentre, trim, type Hit, type Shape } from './sketch/edit.ts'
+import { addDim, atOrigin, CLICKS, CON, conFor, dimFor, extend, gaps, join, mirror, offset, outward, Pen, piece, round, segment, shape, tangentCentre, trim, type Hit, type Shape } from './sketch/edit.ts'
 import { anchor, backdrop, dimView, glyphs as marks, poly, show, type BodyEdge } from './sketch/draw.ts'
 import { Icon } from './icons.tsx'
 
@@ -72,6 +72,17 @@ export function Sketcher(P: Props) {
   useEffect(zoomFit, [sketch.id]) // 스케치를 열 때만 맞춥니다
 
   const state = useMemo(() => diagnose(g), [g])
+  const open = useMemo(() => gaps(g), [g])
+  // 치수를 바꿔 도형이 화면 밖으로 커지면 다시 맞춥니다. 일부러 확대해 둔 화면은 그대로 둡니다.
+  const inside = useRef(true)
+  useEffect(() => {
+    const w = size.w / view.k / 2, h = size.h / view.k / 2, fits = g.pts.every((p) => Math.abs(p.x - view.x) <= w && Math.abs(p.y - view.y) <= h)
+    const jump = !fits && inside.current && !draft && !drag.current
+    inside.current = fits
+    if (jump) zoomFit()
+  }, [g, view, size])
+  // 치수 칸이 열리면 커서를 넣습니다 (화면을 누른 동작이 끝난 다음이라야 커서가 남습니다)
+  useEffect(() => { if (!edit) return; const t = setTimeout(() => svg.current?.parentElement?.querySelector<HTMLInputElement>('.dimedit input')?.focus()); return () => clearTimeout(t) }, [edit?.id])
   const found = useMemo(() => { try { return regions(g) } catch { return null } }, [g])
   const raw = (e: { clientX: number; clientY: number }): Pt => { const b = svg.current!.getBoundingClientRect(); return [view.x + (e.clientX - b.left - b.width / 2) / view.k, view.y - (e.clientY - b.top - b.height / 2) / view.k] }
   const grid = (p: Pt): Pt => (snap ? [r2(Math.round(p[0] / snap) * snap), r2(Math.round(p[1] / snap) * snap)] : [r2(p[0]), r2(p[1])])
@@ -137,7 +148,7 @@ export function Sketcher(P: Props) {
   onKey.current = (e) => {
     if ((e.target as HTMLElement).matches('input,select,textarea') || e.ctrlKey || e.metaKey) return
     const live = draft || (tool === 'offset' && picks.length)
-    if (e.key === 'Home') { e.preventDefault(); return zoomFit() }
+    if (e.key === 'Home' || e.key === 'F6') { e.preventDefault(); return zoomFit() }
     if (e.key === 'Escape') { if (typed) { e.preventDefault(); setTyped('') } else if (live || picks.length) { e.preventDefault(); setDraft(null); setPicks([]) } else P.onIdleEsc(); return }
     if (!live) return
     if (/^[0-9.,-]$/.test(e.key) || (e.key === 'Tab' && typed)) { e.preventDefault(); setTyped((t) => t + (e.key === 'Tab' ? ',' : e.key)); return }
@@ -368,7 +379,7 @@ export function Sketcher(P: Props) {
       {g.cur.map((c) => <path key={c.id} data-id={c.id} className={cls(c)} strokeDasharray={c.aux ? `${7 * px} ${4 * px}` : undefined} strokeWidth={(lit.has(c.id) ? 3.2 : c.aux ? 1.3 : 2) * px} d={poly(stroke(g, c.id))} />)}
       {cut && <path className="cut" strokeWidth={5 * px} d={poly(cut.line)} />}
       {[...BASE.pts.slice(0, 1), ...g.pts].map((q) => <circle key={q.id} className={`pt${q.id === 'O' ? ' org' : q.fixed ? ' proj' : state.loose.has(q.id) ? ' free' : ''}${lit.has(q.id) ? ' on' : ''}`} cx={q.x} cy={-q.y} r={(lit.has(q.id) ? 5 : 3) * px} strokeWidth={1.4 * px} />)}
-      {found?.open.map((q, i) => <circle key={`gap${i}`} className="gap" cx={q[0]} cy={-q[1]} r={6.5 * px} strokeWidth={2 * px} />)}
+      {open.map((q, i) => <circle key={`gap${i}`} className="gap" cx={q[0]} cy={-q[1]} r={6.5 * px} strokeWidth={2 * px} />)}
       {P.arrows && g.pts.filter((q) => state.way.has(q.id)).map((q) => { const [x, y] = state.way.get(q.id)!, l = 17 * px, h = 4 * px; return <path key={`w${q.id}`} className="way" strokeWidth={1.6 * px} d={(x ? `M${q.x - l} ${-q.y}h${2 * l}m${-h} ${-h}l${h} ${h}l${-h} ${h}M${q.x - l + h} ${-q.y - h}l${-h} ${h}l${h} ${h}` : '') + (y ? `M${q.x} ${-q.y - l}v${2 * l}m${-h} ${-h}l${h} ${h}l${h} ${-h}M${q.x - h} ${-q.y - l + h}l${h} ${-h}l${h} ${h}` : '')} /> })}
       {dims.map((k, i) => { const d = dimView(k, g, L, px, hub, i), on = sel.includes(k.id), hidden = edit?.id === k.id; return <g key={k.id} data-con={k.id} className={`dimg${k.ref ? ' ref' : ''}${on ? ' on' : ''}${P.warn.includes(k.id) ? ' warn' : ''}`}><path d={d.line} strokeWidth={px} /><path className="tip" d={d.tip} />{!hidden && <text x={d.at[0]} y={-d.at[1]} fontSize={12.5 * px} className="dim" textAnchor="middle" dominantBaseline="middle" strokeWidth={4 * px}>{d.text}</text>}</g> })}
       {shown.map(({ con, at }, i) => <g key={con.id + i} data-con={con.id} className={`mark${sel.includes(con.id) ? ' on' : ''}${P.warn.includes(con.id) ? ' warn' : ''}`} transform={`translate(${at[0] - 7.5 * px} ${-at[1] - 7.5 * px}) scale(${(15 * px) / 32})`}><rect x="-2" y="-2" width="36" height="36" rx="5" /><Icon n={`k:${con.type}`} s={32} /><title>{CON[con.type as GeoType].name}</title></g>)}

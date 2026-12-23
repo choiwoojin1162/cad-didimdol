@@ -145,14 +145,14 @@ await p.locator('.task').selectOption('free'); await settle(); await start(); aw
 // 치수 도구: 선을 고르고 자리를 찍으면 바로 숫자를 넣습니다
 await p.keyboard.press('d'); await click(35, 10); await click(35, -10); await p.waitForTimeout(80); await shot('52-dim'); await T('dimedit').fill('80'); await p.keyboard.press('Enter'); await p.waitForTimeout(80); ok('치수 도구로 가로 80, 왼쪽 끝은 그대로', (await val('가로')) === '80' && (await val('시작 X')) === '10', await val('시작 X'))
 await click(10, 25); await click(-10, 25); await p.waitForTimeout(80); await T('dimedit').fill('d0/2'); await p.keyboard.press('Enter'); await p.waitForTimeout(80); ok('치수 칸에 다른 치수의 이름으로 식 넣기', (await val('세로')) === 'd0/2', await val('세로')); ok('식 결과가 화면에 40', (await p.locator('.dimg text').allTextContents()).some((t) => t.includes('40')))
-await T('select').click(); const dm = p.locator('.dimg text').first(), db = await dm.boundingBox(); await p.mouse.click(db.x + db.width / 2, db.y + db.height / 2); await T('dimedit').fill('100'); await p.keyboard.press('Enter'); await p.waitForTimeout(100); ok('치수 숫자를 눌러 100으로 바꾸면 식도 따라 50', (await p.locator('.dimg text').allTextContents()).join().includes('50'), (await p.locator('.dimg text').allTextContents()).join())
+await T('select').click(); const dm = p.locator('.dimg text').first(), db = await dm.boundingBox(); await p.mouse.click(db.x + db.width / 2, db.y + db.height / 2); await T('dimedit').fill('100'); await p.keyboard.press('Enter'); await p.waitForTimeout(100); ok('도형이 화면 밖으로 커지면 다시 맞춤', (await at(110, 60))[0] < 1160); ok('치수 숫자를 눌러 100으로 바꾸면 식도 따라 50', (await p.locator('.dimg text').allTextContents()).join().includes('50'), (await p.locator('.dimg text').allTextContents()).join())
 await T('k:perp').click(); const n0 = await p.locator('[data-con]').count(); await click(60, 10); await click(60, 60); ok('있으나 마나 한 구속은 이유를 알려 줌', (await note()).length > 5, await note()); void n0; await p.keyboard.press('Escape')
 await p.keyboard.press('F8'); await p.waitForTimeout(60); const marks = await p.locator('.mark').count(); await shot('53-marks'); await p.keyboard.press('F9'); await p.waitForTimeout(60); ok('F8, F9로 구속 기호를 켜고 끔', marks >= 4 && (await p.locator('.mark').count()) < marks, `${marks}`)
 // 고치기: 자르기, 모깎기, 간격띄우기, 대칭, 보조선, 상자로 고르기
 await p.locator('.task').selectOption('block'); await settle(); await open('free', []); await start(); await T('line').click(); await click(0, 0); await click(60, 0); await p.keyboard.press('Escape'); await click(30, -20); await click(30, 20); await p.keyboard.press('Escape')
 await p.keyboard.press('t'); await click(30, -10); await p.waitForTimeout(80); ok('자르기: 만나는 곳까지만 지움', (await p.locator('.sketcher .ent').count()) === 2 && (await p.locator('.sketcher .ent').nth(1).getAttribute('d')).includes('30'), await p.locator('.sketcher .ent').nth(1).getAttribute('d')); await shot('54-trim')
 await p.keyboard.press('Escape'); const a1 = await at(-10, 30), a2 = await at(70, -10); await p.mouse.move(...a1); await p.mouse.down(); await p.mouse.move(400, 500); await p.mouse.move(...a2); await p.mouse.up(); await p.waitForTimeout(60); ok('상자로 모두 고르기', (await p.locator('.sketcher .ent.on').count()) === 2); await p.keyboard.press('Delete'); await p.waitForTimeout(60); ok('Delete로 지우기', !(await p.locator('.sketcher .ent').count()))
-await T('rect').click(); await click(0, 0); await type('60,40'); await T('round').click(); await click(60, 40); await type(8); await p.waitForTimeout(80); ok('스케치 모깎기', (await p.locator('.sketcher .ent').count()) === 5, `${await p.locator('.sketcher .ent').count()} ${await note()}`); await shot('55-round')
+await T('rect').click(); await click(0, 0); await type('60,40'); await T('round').click(); await click(60, 40); await p.waitForTimeout(60); await type(8); await p.waitForTimeout(80); ok('스케치 모깎기: 찍고 바로 반지름 8', (await p.locator('.sketcher .ent').count()) === 5 && (await p.locator('.dimg text').allTextContents()).includes('R8'), `${await p.locator('.sketcher .ent').count()} ${await note()}`); await shot('55-round')
 await T('offset').click(); await click(30, 0); await click(30, -10); await p.waitForTimeout(80); ok('간격띄우기: 모양 전체를 띄움', (await p.locator('.sketcher .ent').count()) === 10, `${await p.locator('.sketcher .ent').count()} ${await note()}`); await shot('56-offset')
 await p.keyboard.press('Escape'); await menu(T('sketcher'), '스케치 마무리'); ok('오른쪽 버튼 메뉴로 마무리', !(await p.locator('.sketcher').count()))
 await open('free', []); await start(); await T('line').click(); await click(0, -20); await click(0, 30); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await click(0, 20); await T('aux').click(); ok('보조선으로 바꾸기', (await p.locator('.sketcher .ent.aux').count()) === 1); await T('circle').click(); await click(20, 10); await type(10); await p.keyboard.press('Escape'); await click(25, 10); await T('mirror2').click(); await click(0, 25); await p.waitForTimeout(100); ok('대칭 복사', (await p.locator('.sketcher .ent').count()) === 3, `${await p.locator('.sketcher .ent').count()} ${await note()}`); await shot('57-mirror')
@@ -190,12 +190,12 @@ await node('옆 돌출').click(); await p.getByRole('radio', { name: /면까지/
 await node('바닥').click({ button: 'right' }); await shot('77-menu'); await p.keyboard.press('Escape'); await p.getByText('단축키').click(); await shot('78-help'); ok('단축키 표', await p.locator('.dialog').isVisible())
 }
 // 20~30: 여러 상태에서 화면에 보이는 버튼을 하나도 빠짐없이 눌러 봅니다. 눌러도 화면이 그대로면 실패입니다.
-const STATES = Object.fromEntries(Object.entries({ '빈 화면': () => open('block', []), '평면 고르는 중': async () => { await open('block', []); await T('sketch').click() }, '빈 스케치': async () => { await open('block', []); await T('sketch').click(); await T('plane-XY').click() },
+const half = part >= 40 ? 1 : 0, STATES = Object.fromEntries(Object.entries({ '빈 화면': () => open('block', []), '평면 고르는 중': async () => { await open('block', []); await T('sketch').click() }, '빈 스케치': async () => { await open('block', []); await T('sketch').click(); await T('plane-XY').click() },
     '도형이 있는 스케치': async () => { await open('block', []); await T('sketch').click(); await T('plane-XY').click(); await click(0, 0); await click(40, 30); await T('select').click(); const q = await at(20, 30); await p.mouse.click(...q) },
     '완성된 몸체': () => open('holes4', answer('holes4')), '면을 고른 상태': async () => { await open('holes4', answer('holes4')); await top() }, '도면이 열린 상태': async () => { await open('holes4', answer('holes4')); await T('drawing').click(); await p.locator('.sheet svg').waitFor() },
     '정답 겹치고 채점까지 한 상태': async () => { await open('holes4', answer('holes4')); await T('ghost').click(); await T('submit').click(); await T('result').waitFor() },
     '자유 연습': () => open('free', answer('block')), '구멍 특성 창': async () => { await open('block', answer('block')); await top(); await T('hole').click(); await settle() }, '쉘 특성 창': async () => { await open('block', answer('block')); await top(); await T('shell').click(); await settle() },
-}).map(([k, v], i) => [20 + i, { [k]: v }]))
+}).map(([k, v], i) => [20 + i + half * 20, { [k]: v }]))
 if (STATES[part]) {
   let pressed = 0
   await p.evaluate(() => localStorage.setItem('dd.more', 'true')); await p.reload(); await T('sketch').waitFor({ timeout: 15000 }); let events = 0
@@ -203,15 +203,16 @@ if (STATES[part]) {
   const sig = () => p.evaluate(() => document.querySelector('.app').outerHTML.replace(/ (style|title|data-under)="[^"]*"/g, ''))
   // 스케치나 도면에 덮여 사람 눈에 안 보이는 방향 상자는 셈에서 뺍니다
   const cover = () => p.evaluate(() => { const on = !!document.querySelector('.sketcher,.sheet'); document.querySelectorAll('.viewer button').forEach((b) => b.toggleAttribute('data-under', on)) })
-  const LIST = 'button:not([data-under]):visible:enabled:not([aria-current="true"]):not([aria-checked="true"]):not(.tool.active:not([data-testid=drawing]):not([data-testid=ghost]):not([data-testid=sketch]))'
+  const LIST = 'button:not([data-under]):visible:enabled:not([aria-current="true"]):not([aria-checked="true"]):not(.tool.active:not([data-testid=drawing]):not([data-testid=ghost]):not([data-testid=sketch]):not([data-testid=marks]):not([data-testid=dofs]))'
   for (const [name, make] of Object.entries(STATES[part])) {
     await make(); await p.waitForTimeout(100); await cover()
     const names = await p.locator(LIST).evaluateAll((l) => l.map((x) => x.getAttribute('aria-label') || x.textContent.trim() || x.className)), dead = []
     const base = await sig()
-    for (let i = 0; i < names.length; i++) {
+    for (let i = half; i < names.length; i += 2) {
       // 도구 설명과 버튼 초점은 무시하고, 화면이 바뀌었을 때만 처음 상태로 되돌립니다
-      if (i && (await sig()) !== base) { await make(); await p.waitForTimeout(60); await cover() }
+      if (i > half && (await sig()) !== base) { await make(); await p.waitForTimeout(60); await cover() }
       const el = p.locator(LIST).nth(i)
+      if (!(await el.count())) { const has = await p.locator(LIST).evaluateAll((l) => l.map((x) => x.getAttribute('aria-label') || x.textContent.trim() || x.className)); dead.push(`${names[i]}(처음에만 있던 버튼: ${names.filter((n) => !has.includes(n)).join()})`); continue }
       // 방향 상자의 뒤쪽 면은 원래 안 보이므로, 그 면은 [보기 방향] 목록으로 확인합니다
       const back = await el.evaluate((x) => { const r = x.getBoundingClientRect(); return !!x.closest('.cube') && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== x })
       const canvas = await el.evaluate((x) => !!x.closest('.viewer')), before = await sig(), pic = canvas && (await p.locator('main').screenshot()), e0 = events
@@ -269,7 +270,7 @@ await p.getByText('처음부터 다시').click(); await p.waitForFunction(() => 
 }
 ok(`${part}부 콘솔 오류 없음`, !errs.length, errs.join('\n')); await p.close()
 }
-// 과제 묶음은 서로 독립이라 4개씩 동시에 돌립니다 (저장 공간도 따로)
-const todo = (process.argv[4] ?? '7,8,9,10,11,20,21,22,23,24,25,26,27,28,29,30,1,2,3,4,5,6').split(',').map(Number)
-await Promise.all([0, 1, 2, 3].map(async () => { for (let n; (n = todo.shift());) await run(n).catch(async (e) => { bad++; await pages[n]?.screenshot({ path: `${out}/stop-${n}.png` }).catch(() => {}); console.log(`FAIL ${n}부 중단:`, String(e.stack ?? e).slice(0, 700)) }) }))
+// 과제 묶음은 서로 독립이라 PAGES개씩(기본 4) 동시에 돌립니다 (저장 공간도 따로)
+const todo = (process.argv[4] ?? '10,11,7,8,9,3,4,5,6,20,40,21,41,22,42,23,43,24,44,25,45,26,46,27,47,28,48,29,49,30,50,1,2').split(',').map(Number)
+await Promise.all(Array.from({ length: Number(process.env.PAGES ?? 4) }).map(async () => { for (let n; (n = todo.shift());) await run(n).catch(async (e) => { bad++; await pages[n]?.screenshot({ path: `${out}/stop-${n}.png` }).catch(() => {}); console.log(`FAIL ${n}부 중단:`, String(e.stack ?? e).slice(0, 700)) }) }))
 await b.close(); console.log(bad ? `실패 ${bad}` : '모두 통과'); process.exit(bad ? 1 : 0)

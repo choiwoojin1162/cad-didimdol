@@ -3,8 +3,7 @@ import type { SketchFeature } from './types.ts'
 import { ERRORS } from './messages.ts'
 import { FRAMES } from './frames.ts'
 import { isDim, look, remove, type Geo, type GeoType } from './sketch/geo.ts'
-import { regions } from './sketch/regions.ts'
-import { CON, freePos, info, putDim, reSide, setPos, type Field, type Item } from './sketch/edit.ts'
+import { CON, freePos, gaps as openEnds, info, putDim, reSide, setPos, type Field, type Item } from './sketch/edit.ts'
 import { Icon } from './icons.tsx'
 import { Val } from './Fields.tsx'
 
@@ -14,7 +13,7 @@ const KIND: Record<Item['kind'], string> = { rect: '직사각형', circle: '원'
 export function SketchPanel({ sketch, sel, onSel, onGeo, onDim, warn }: Props) {
   const g = sketch.geo, { state, items } = info(g), geoCons = g.con.filter((k) => !isDim(k)), dims = g.con.filter((k) => isDim(k) && !k.hide), hit = (it: Item) => it.ids.some((i) => sel.includes(i)) || it.pts.some((p) => sel.includes(p))
   // 끊긴 끝점을 가진 선만 (열림)입니다. 다른 선이나 원 위에서 끝나 영역을 이루면 아닙니다
-  const gaps = useMemo(() => { try { return regions(g).open } catch { return [] } }, [g])
+  const gaps = useMemo(() => openEnds(g), [g])
   const gap = (it: Item) => !it.closed && it.pts.some((id) => { const [x, y] = look(g).p(id); return gaps.some((q) => Math.hypot(q[0] - x, q[1] - y) < 1e-4) })
   const field = (it: Item, f: Field, i: number, first: boolean) => {
     const set = (text: string): string | null => {

@@ -2,7 +2,7 @@
 import type { Pt } from '../types.ts'
 import { isDim, look, merge, polygon, ptsOf, remove, slot, uid, type Con, type Curve, type Geo, type GeoType, type Src } from './geo.ts'
 import { addCon, diagnose, drag, implied, measure, quiet, setValue, type Added } from './solve.ts'
-import { closest, cuts, pointAt, stroke } from './regions.ts'
+import { closest, cuts, pointAt, regions, stroke } from './regions.ts'
 
 const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]], add = (a: Pt, b: Pt, k = 1): Pt => [a[0] + b[0] * k, a[1] + b[1] * k]
 const dot = (a: Pt, b: Pt) => a[0] * b[0] + a[1] * b[1], cross = (a: Pt, b: Pt) => a[0] * b[1] - a[1] * b[0], len = (a: Pt) => Math.hypot(a[0], a[1])
@@ -410,3 +410,7 @@ export function reSide(g: Geo, it: Item, n: number): Geo {
   return pen.g
 }
 export { pointAt }
+/** 이어 주어야 할 끊긴 끝점. 투영해 온 선의 끝은 세지 않습니다 */
+export function gaps(g: Geo): Pt[] {
+  try { const L = look(g), own = g.cur.filter((c) => !c.proj && !c.aux && c.kind !== 'circle').flatMap((c) => [(c as any).a, (c as any).b]).map((p) => L.p(p)); return regions(g).open.filter((q) => own.some((p) => len(sub(p, q)) < 1e-4)) } catch { return [] }
+}
