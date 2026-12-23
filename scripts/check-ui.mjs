@@ -237,7 +237,7 @@ await T('drawing').click(); await p.locator('.sheet svg').waitFor(); await T('dr
 await T('drawing').click(); await p.locator('.sheet svg').waitFor(); await p.keyboard.press('Escape'); ok('Esc로 도면 닫힘', !(await p.locator('.sheet').count()))
 let lost = 0; p.on('console', (m) => /context/i.test(m.text()) && /lost|too many/i.test(m.text()) && !/loseContext/.test(m.text()) && lost++)
 for (let i = 0; i < 30; i++) await p.locator('.task').selectOption(TASKS[i % TASKS.length].id)
-await settle(); const alive = await p.locator('main canvas').first().evaluate((c) => !(c.getContext('webgl2')?.isContextLost() ?? true)); ok('과제를 30번 바꿔도 3D 화면이 살아 있음', alive, `경고 ${lost}`)
+await p.waitForTimeout(120); await p.locator('.busy').waitFor({ state: 'detached', timeout: 15000 }) /* 여러 쪽을 함께 돌리면 5초 가까이 걸립니다 */; const alive = await p.locator('main canvas').first().evaluate((c) => !(c.getContext('webgl2')?.isContextLost() ?? true)); ok('과제를 30번 바꿔도 3D 화면이 살아 있음', alive, `경고 ${lost}`)
 { // 엔진을 일부러 멈춰 봅니다
   await open('block', answer('block')); const why = p.evaluate(() => window.__cad.hang().then(() => 'done', (e) => e.message)); ok('엔진이 멈추면 15초 뒤 스스로 다시 켜짐', (await why) === 'timeout')
   ok('다시 켠 뒤 채점까지 됨', (await grade()).includes('통과')) }
