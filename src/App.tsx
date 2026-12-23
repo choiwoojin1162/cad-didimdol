@@ -35,7 +35,10 @@ const download = (b: Blob, name: string) => {
 }
 const isSketch = (f: Feature | undefined | null): f is SketchFeature => f?.type === 'sketch'
 /** 예전에 저장한 것도, 과제가 처음 내주는 부품도 같은 문으로 들어옵니다 */
-const openDoc = (id: string): Doc => { const d = load<Doc | null>(`dd.doc.${id}`, null); try { const r = resolve(nameDims(normalize(d ?? TASKS.find((t) => t.id === id)?.start ?? []))).doc; return r.every((f) => !('plane' in f) || Object.hasOwn(FRAMES, f.plane)) ? r : [] } catch { return [] } }
+const openDoc = (id: string): Doc => { const d = load<Doc | null>(`dd.doc.${id}`, null)
+  // 여는 순간 새 형식으로 덮어 저장되므로, 예전 형식의 원본은 한 부 남겨 둡니다
+  if (Array.isArray(d) && d.some((f) => isSketch(f) && f.entities)) save(`dd.before.${id}`, d)
+  try { const r = resolve(nameDims(normalize(d ?? TASKS.find((t) => t.id === id)?.start ?? []))).doc; return r.every((f) => !('plane' in f) || Object.hasOwn(FRAMES, f.plane)) ? r : [] } catch { return [] } }
 type Log = { t: string; task: string; action: string; detail?: unknown }
 type Graded = { from: 'app' | 'step'; result: GradeResult } | null
 type Cut = { plane: PlaneName; at: number; flip: boolean }
