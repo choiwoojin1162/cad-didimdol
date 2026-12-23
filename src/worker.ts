@@ -1,8 +1,15 @@
 import opencascade from 'replicad-opencascadejs'
 import wasmUrl from 'replicad-opencascadejs/wasm?url'
-import { getOC, setOC } from 'replicad'
+import { setOC } from 'replicad'
 import * as K from './kernel.ts'
 import type { Doc, PlaneName } from './types.ts'
+
+// 엔진이 쓰는 메모리의 크기를 알아 두려고, 엔진을 켤 때 메모리를 붙잡아 둡니다
+let memory: WebAssembly.Memory | undefined
+const keep = (r: any) => { memory = Object.values((r.instance ?? r).exports).find((v): v is WebAssembly.Memory => v instanceof WebAssembly.Memory); return r }
+const { instantiate, instantiateStreaming } = WebAssembly
+WebAssembly.instantiate = ((...a: any[]) => (instantiate as any)(...a).then(keep)) as any
+if (instantiateStreaming) WebAssembly.instantiateStreaming = ((...a: any[]) => (instantiateStreaming as any)(...a).then(keep)) as any
 
 const ready = (async () => { setOC(await (opencascade as any)({ locateFile: () => wasmUrl })); postMessage({ warm: true }) })()
 
@@ -31,6 +38,6 @@ self.onmessage = async (e: MessageEvent) => {
   try {
     await ready
     const value = await (api as any)[fn](...args)
-    postMessage({ id, value, heap: (getOC() as any).HEAPU8?.length ?? 0 })
+    postMessage({ id, value, heap: memory?.buffer.byteLength ?? 0 })
   } catch (err) { postMessage({ id, error: String(err) }) }
 }
