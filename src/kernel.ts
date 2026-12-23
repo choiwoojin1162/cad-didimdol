@@ -282,15 +282,16 @@ export function buildShape(input: Doc): { shape: Shape3D | null; errors: Feature
 /** 제3각법 도면: 정면도, 평면도, 우측면도. 안 보이는 선은 따로 돌려줍니다. */
 /** 완전한 원 모서리만 모읍니다. 같은 자리는 하나로 칩니다. */
 function roundsOf(s: Shape3D): Round[] {
-  const out: Round[] = []
+  // 원 하나가 호 여러 토막으로 나뉘어 있기도 합니다. 토막을 모아 60%가 넘으면 원으로 칩니다(키 홈이 난 구멍도 지름으로 적습니다).
+  const all = new Map<string, { q: Round; len: number }>()
   for (const e of realEdges(s)) {
     if (e.geomType !== 'CIRCLE') continue
     const [a, b, c] = [0, 1 / 3, 2 / 3].map((t) => e.pointAt(t).toTuple() as P3), { c: o, r } = round3(a, b, c)
-    if (Math.abs(e.length - 2 * Math.PI * r) > 1e-3 * r) continue
     const t = e.tangentAt(0).toTuple(), u = a.map((v, k) => (v - o[k]) / r), l = Math.hypot(...t), n = [u[1] * t[2] - u[2] * t[1], u[2] * t[0] - u[0] * t[2], u[0] * t[1] - u[1] * t[0]].map((v) => r4(v / l)), k = Math.sign(n.find((v) => Math.abs(v) > 1e-6) ?? 1)
-    out.push({ c: o, r, n: n.map((v) => v * k + 0) as P3 })
+    const q: Round = { c: o, r, n: n.map((v) => v * k + 0) as P3 }, id = [...o, r, ...q.n].map((v) => (v + 0).toFixed(2)).join().replace(/-0\.00/g, '0.00'), was = all.get(id)
+    if (was) was.len += e.length; else all.set(id, { q, len: e.length })
   }
-  return out
+  return [...all.values()].filter((v) => v.len > 2 * Math.PI * v.q.r * 0.6).map((v) => v.q)
 }
 /** 도면: 세 방향과 입체도, 그리고 가장 큰 구멍을 지나는 단면도 A-A. 정답은 바뀌지 않으므로 화면 쪽이 결과를 기억해 둡니다. */
 export function views(doc: Doc, at?: number): Views | null {

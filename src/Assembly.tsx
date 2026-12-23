@@ -11,10 +11,10 @@ import { flats, misplaced, rims, solve, type AsmTask, type Insert, type Kind, ty
 const KIND: Record<Kind, string> = { insert: '삽입', mate: '메이트', flush: '플러시' }
 const MINE = [0x8fa3b5, 0xd9b25f, 0x86b08a, 0xc98b6b, 0xa391c4, 0x7fb3bd]
 const COLORS: Record<string, number> = { mine0: MINE[0], mine1: MINE[1], mine2: MINE[2], mine3: MINE[3], mine4: MINE[4], mine5: MINE[5], base: 0x8fa3b5, cover: 0xd9b25f, bolt: 0x6f7f8e, pin: 0xd08a5a }
-type Props = { task: AsmTask; picker: ReactNode; next?: ReactNode; onPass: () => void; record: (a: string, d?: unknown) => void; saved: Insert[]; save: (l: Insert[]) => void
+type Props = { task: AsmTask; blocked?: boolean; picker: ReactNode; next?: ReactNode; onPass: () => void; record: (a: string, d?: unknown) => void; saved: Insert[]; save: (l: Insert[]) => void
   library: { group: string; items: { name: string; doc: Doc }[] }[]; savedParts: Part[]; saveParts: (p: Part[]) => void; download: (b: Blob, name: string) => void }
 
-export function Assembly({ task, picker, next, onPass, record, saved, save, library, savedParts, saveParts, download }: Props) {
+export function Assembly({ task, blocked, picker, next, onPass, record, saved, save, library, savedParts, saveParts, download }: Props) {
   const host = useRef<HTMLDivElement>(null), S = useRef<any>(null), nav = useRef<HTMLDivElement>(null)
   const [data, setData] = useState<{ parts: Part[]; mesh: Record<string, MeshData>; shape: Shapes } | null>(null)
   const [parts, setParts] = useState<Part[]>(task.free ? savedParts : task.parts)
@@ -29,7 +29,9 @@ export function Assembly({ task, picker, next, onPass, record, saved, save, libr
 
   useEffect(() => {
     let live = true
-    Promise.all(parts.map(async (p) => [p.id, (await cad.build(p.doc)).mesh!] as const)).then((m) => {
+    Promise.all(parts.map(async (p) => [p.id, (await cad.build(p.doc)).mesh] as const)).then((all) => {
+      const m = all.flatMap(([id, q]) => (q ? [[id, q] as const] : [])), whole = parts.filter((p) => m.some(([id]) => id === p.id)) // 몸체를 못 만드는 부품은 뺍니다
+      if (live && whole.length < parts.length) { setNote('형상을 만들 수 없는 부품은 뺐습니다.'); return setParts(whole) }
       if (live) setData({ parts, mesh: Object.fromEntries(m), shape: Object.fromEntries(m.map(([id, q]) => [id, { rims: rims(q), flats: flats(q) }])) })
     }, () => setNote('부품을 불러오지 못했습니다. 새로고침해 주세요.'))
     return () => { live = false }
@@ -103,6 +105,7 @@ export function Assembly({ task, picker, next, onPass, record, saved, save, libr
   const choose = (m: Kind) => { setMode(m); setFirst(null); setNote('') }
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
+    if (blocked || (e.key === 'Escape' && e.defaultPrevented)) return
     if (e.key === 'Escape') { setFirst(null); setResult(null); setNote('') }
     if (!(e.ctrlKey || e.metaKey)) return
     const k = e.key.toLowerCase()

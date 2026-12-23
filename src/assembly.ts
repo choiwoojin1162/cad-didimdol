@@ -103,7 +103,8 @@ function relax(p: Pose, f: (p: Pose) => number[]): Pose {
 }
 /** 구속을 넣은 순서대로 풀어 각 부품의 자세를 구합니다. */
 export function solve(parts: Part[], S: Shapes, all: Insert[]): { pose: Record<string, Pose>; bad: string[] } {
-  const list = all.filter((c) => S[c.move.part] && S[c.to.part])
+  const there = (r: Ref) => !!S[r.part] && !!(r.face === undefined ? S[r.part].rims[r.rim] : S[r.part].flats[r.face])
+  const list = all.filter((c) => there(c.move) && there(c.to))
   const pose: Record<string, Pose> = Object.fromEntries(parts.map((p) => [p.id, p.start]))
   const full = new Set<string>()
   const moving = [...new Set(list.map((c) => c.move.part))]

@@ -13,7 +13,7 @@ export type Grow = { mesh: MeshData; axis: 0 | 1 | 2; at: number; cut: boolean; 
 export type PlaneView = { id?: string; name: string; ref: FaceRef; c: [number, number]; r: number; on?: boolean }
 export type Handle = { id: string; from: [number, number, number]; dir: [number, number, number]; value: number }
 type Props = {
-  mesh: MeshData | null; ghost?: MeshData | null; sketches?: Doc; picked?: PickedFace | null
+  mesh: MeshData | null; ghost?: MeshData | null; /** 정답을 맞춰 겹칠 온전한 몸체(단면을 보는 동안 mesh는 잘려 있습니다) */ base?: MeshData | null; sketches?: Doc; picked?: PickedFace | null
   onPick?: (f: PickedFace | null, reason?: 'curved' | 'slanted') => void; mini?: boolean; fitKey?: string
   edges?: number[][]; onEdge?: (mid: number[]) => void; planes?: PlaneView[]; onPlane?: (p: PlaneView) => void
   /** 방금 추가한 작업의 덩어리. 평면에서 자라나는 모습을 보여 줍니다. */ grow?: Grow | null
@@ -44,7 +44,7 @@ const edgePts = (m: MeshData, i: number) => { const g = m.edgeGroups[i]; return 
 export const LOOKS = { full: '음영과 모서리', glass: '비쳐 보이게', wire: '선만' } as const
 
 export function Viewer(props: Props) {
-  const { mesh, ghost, sketches, picked, mini, fitKey, edges, grow, planes, picks, handle, cap, com } = props
+  const { mesh, ghost, base, sketches, picked, mini, fitKey, edges, grow, planes, picks, handle, cap, com } = props
   const host = useRef<HTMLDivElement>(null), S = useRef<any>(null), nav = useRef<HTMLDivElement>(null), latest = useRef(props)
   latest.current = props
   const [look, setLook] = useState<keyof typeof LOOKS>('full')
@@ -134,8 +134,10 @@ export function Viewer(props: Props) {
       if (t === null) return
       pull = { h: k, t0: t }; ctl.enabled = false; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'
     }
+    const letGo = () => { if (!pull) return; pull = null; ctl.enabled = true; cv.style.cursor = '' }
     let queued = 0
     const onMove = (e: PointerEvent) => {
+      if (pull && !e.buttons) letGo()
       if (pull) { const t = along(e, pull.h); if (t !== null) latest.current.onHandle?.(Math.max(1, Math.round(pull.h.value + t - pull.t0))); return }
       if (mini || e.buttons || queued) return
       queued = requestAnimationFrame(() => {
@@ -149,7 +151,7 @@ export function Viewer(props: Props) {
       })
     }
     const onUp = (e: PointerEvent) => {
-      if (pull) { pull = null; ctl.enabled = true; cv.style.cursor = ''; return }
+      if (pull) return letGo()
       const { onPick: cb, onMeasure, onEdge, onPlane, onMenu } = latest.current
       if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return
       if (e.button === 2) return onMenu?.(e.clientX, e.clientY)
@@ -173,7 +175,7 @@ export function Viewer(props: Props) {
     }
     const leave = () => { if (hov.children.length) { wipe(hov); hov.userData = {}; draw() } }
     const noMenu = (e: Event) => e.preventDefault()
-    cv.addEventListener('pointerdown', onDown, true); cv.addEventListener('pointerup', onUp); cv.addEventListener('pointermove', onMove); cv.addEventListener('pointerleave', leave); cv.addEventListener('contextmenu', noMenu)
+    cv.addEventListener('pointerdown', onDown, true); cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', letGo); cv.addEventListener('pointermove', onMove); cv.addEventListener('pointerleave', leave); cv.addEventListener('contextmenu', noMenu)
     S.current = { ...G, draw, view, cam }
     if (!mini) (window as any).__view = { px: (p: number[]) => { const r = cv.getBoundingClientRect(), q = new THREE.Vector3(...p).project(cam); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height] }, grip: () => { const o = arrow.children[0]; if (!o) return null; const v = o.localToWorld(new THREE.Vector3(0, 40, 0)); return (window as any).__view.px(v.toArray()) } } // 자동 시험용
     return () => { cancelAnimationFrame(queued); ro.disconnect(); ctl.dispose(); wipe(scene); renderer.dispose(); renderer.forceContextLoss(); cv.remove(); S.current = null }
@@ -205,9 +207,9 @@ export function Viewer(props: Props) {
     if (ghost) over.add(new THREE.Mesh(geo(ghost), new THREE.MeshBasicMaterial({ color: 0xd99a1c, transparent: true, opacity: 0.16, depthWrite: false })), lines(ghost.edges, 0xb87708, 0.85))
     // 학습자가 어디서 그리기 시작했든 정답을 같은 모서리에 맞춰 겹칩니다
     const min = (m: MeshData) => [0, 1, 2].map((k) => { let v = Infinity; for (let i = k; i < m.positions.length; i += 3) v = Math.min(v, m.positions[i]); return v })
-    if (ghost && mesh) { const a = min(mesh), b = min(ghost); over.position.set(a[0] - b[0], a[1] - b[1], a[2] - b[2]) } else over.position.set(0, 0, 0)
+    const whole = base ?? mesh; if (ghost && whole) { const a = min(whole), b = min(ghost); over.position.set(a[0] - b[0], a[1] - b[1], a[2] - b[2]) } else over.position.set(0, 0, 0)
     draw()
-  }, [ghost, mesh])
+  }, [ghost, base ?? mesh])
 
   useEffect(() => {
     const { sk, draw } = S.current

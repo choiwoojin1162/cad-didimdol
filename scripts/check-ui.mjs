@@ -292,7 +292,7 @@ await p.getByRole('button', { name: '만든 과정 재생' }).click(); const see
 await p.getByRole('button', { name: '만든 과정 재생' }).click(); await p.locator('.replay button').click(); await p.waitForTimeout(1300); ok('재생 도중 그만 보기', !(await p.locator('.replay').count()))
 }
 if (part === 13) {
-await sheet('lever', ['Ø40', 'Ø24', 'Ø12', '80', '30', '20', '10', '6'], ['Ø40', 'Ø24', 'Ø12', '80', '14', '6', '30', '20', '10', '레버'])
+await sheet('lever', ['Ø40', 'Ø24', 'Ø22', 'Ø12', '80', '30', '20', '10', '6'], ['Ø40', 'Ø24', 'Ø12', '80', '14', '6', '30', '20', '10', '레버'])
 await start(); await fine(); await T('circle').click(); await click(0, 0); await type(40); await click(80, 0); await type(24)
 await T('line').click(); await click(2, 19.9); await click(81.2, 11.9); await p.keyboard.press('Escape'); await click(2, -19.9); await click(81.2, -11.9); await p.keyboard.press('Escape')
 await T('k:tan').click(); for (const y of [1, -1]) for (const c of [[-20, 0], [92, 0]]) { await click(40, 16 * y); await click(...c) }
@@ -311,9 +311,32 @@ await T('k:fix').click(); await click(20, 12); await T('k:tan').click(); for (co
 await start('XZ'); await T('circle').click(); await click(0, 55); await type(44); await T('finish').click(); await both(50)
 await start('XZ'); await T('circle').click(); await click(0, 55); await type(26); await T('finish').click(); await T('cut').click(); await settle(); await shot('85-cut'); r = await grade(); ok('축 지지대 합격', r.includes('통과'), r.replace(/\n/g, ' | ')); await shot('86-stand')
 }
+// 15~16: 코드 검사에서 나온 문제들이 다시 생기지 않는지
+if (part === 15) {
+await task('pillow'); await T('drawing').click(); await p.locator('.task').selectOption('block'); await p.waitForTimeout(2500); ok('도면을 기다리다 과제를 바꾸면 옛 도면이 안 뜸', !(await p.locator('.sheet').count()))
+await task('edit'); await T('submit').click(); await p.locator('.task').selectOption('block'); await p.waitForTimeout(2500); ok('채점을 기다리다 과제를 바꾸면 옛 결과가 안 뜸', !(await T('result').count()))
+await task('edit'); const items = () => p.locator('.tree li').count(), n0 = await items(); await node('스케치1').click(); await p.getByRole('button', { name: '과제 모음 보기' }).click(); await p.keyboard.press('Delete'); await p.keyboard.press('Escape'); ok('과제 모음 뒤에서 지우기 글쇠가 안 먹음', (await items()) === n0 && !(await p.locator('.gallery').count()))
+await node('스케치1').click(); await T('drawing').click(); await p.locator('.sheet svg').waitFor(); await p.keyboard.press('Delete'); await p.keyboard.press('Escape'); ok('도면 뒤에서도 안 먹음', (await items()) === n0 && !(await p.locator('.sheet').count()))
+await p.locator('.task').selectOption('asm-pin'); await p.waitForFunction(() => window.__asm); await p.getByRole('button', { name: '과제 모음 보기' }).click(); await p.keyboard.press('Escape'); ok('조립 과제에서도 Esc로 과제 모음 닫힘', !(await p.locator('.gallery').count()))
+await task('edit'); await T('section').click(); await T('cutter').waitFor(); await T('measure').click(); ok('측정을 켜면 단면이 꺼짐', !(await T('cutter').count()) && (await T('measured').count()) === 1); await T('measure').click()
+await T('section').click(); await T('cutter').waitFor(); await p.getByRole('button', { name: '만든 과정 재생' }).click(); await p.locator('.replay').waitFor(); ok('과정을 재생하면 단면이 꺼짐', !(await T('cutter').count())); await p.locator('.replay button').click()
+await T('section').click(); await T('cutter').waitFor(); await node('스케치1').click(); await p.keyboard.press('Delete'); await settle(); await p.waitForTimeout(100); ok('몸체가 사라지면 단면 보기도 꺼짐', !(await p.locator('[data-testid=section].active').count())); await T('undo').click(); await settle()
+await start(); const k = async () => JSON.parse(await T('sketcher').getAttribute('data-view')).k, k0 = await k(), c0 = await at(0, 0); await p.mouse.move(...c0); for (let i = 0; i < 8; i++) await p.mouse.wheel(0, -300); await p.waitForTimeout(100)
+await click(0, 0); const kk = await k(); ok('확대한 화면이 저절로 풀리지 않음', kk > k0 * 1.5, `${k0} -> ${kk}`)
+await T('finish').click(); await p.locator('.task').selectOption('free'); await settle(); await start(); await click(0, 0); await click(60, 40); await p.keyboard.press('Escape'); await T('select').click(); for (let i = 0; i < 10; i++) { await p.mouse.move(...await at(0, 0)); await p.mouse.wheel(0, -300) } await p.waitForTimeout(100); ok('도형이 있어도 계속 확대됨', (await k()) > 12, String(await k()))
+await p.keyboard.press('Home'); const a = await at(10, 50), b2 = await at(40, 45); await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move(...b2); const boxed = await p.locator('.pickbox').count(); await p.keyboard.press('l'); await p.waitForTimeout(60); ok('끌다가 도구를 바꾸면 고르기 상자가 사라짐', boxed === 1 && !(await p.locator('.pickbox').count()), `${boxed} ${await p.locator('.pickbox').count()} ${await T('sketcher').getAttribute('class')} ${a}`); await p.mouse.up()
+await click(10, 50); await p.mouse.move(...await at(40, 47)); const drafts = await p.locator('.sketcher .draft, .sketcher .draft-dim').count(); await p.getByRole('button', { name: '단축키' }).click(); await p.keyboard.press('Escape'); await p.waitForTimeout(60); ok('도움말을 Esc로 닫아도 그리던 선은 남음', !(await p.locator('[role=dialog]').count()) && (await p.locator('.sketcher .draft, .sketcher .draft-dim').count()) === drafts && drafts > 0, String(drafts))
+}
+if (part === 16) {
+const spoil = async (o, id) => { await p.evaluate((v) => { for (const k in v) localStorage.setItem(k, v[k]) }, o); if (id) await p.evaluate((v) => localStorage.setItem('dd.task', JSON.stringify(v)), id); await p.reload(); await p.locator('.app').waitFor({ timeout: 15000 }); await p.waitForTimeout(1200) }
+await spoil({ 'dd.done': '{}', 'dd.log': '{}' }, 'block'); await T('sketch').click(); ok('깨진 완료 기록과 조작 기록', (await p.locator('.plane').count()) > 0)
+await spoil({ 'dd.doc.block': JSON.stringify([{ id: 'a', type: 'sketch', name: '스케치1', plane: 'QQ', offset: 0, dir: 1, geo: { pts: [], cur: [], con: [] } }]) }, 'block'); ok('깨진 스케치 평면', await T('sketch').isVisible())
+await spoil({ 'dd.asm.asm-pin': JSON.stringify([{ id: 'x', move: { part: 'pin', rim: 999 }, to: { part: 'base', rim: 999 } }]) }, 'asm-pin'); ok('깨진 조립 구속', await p.evaluate(() => !!window.__asm))
+await spoil({ 'dd.asmparts': JSON.stringify([{ id: 'q', name: '빈 부품', type: 'mine0', doc: [], start: { p: [0, 0, 0], q: [0, 0, 0, 1] } }]), 'dd.parts': '{"a":1}' }, 'asm-free'); ok('몸체 없는 부품이 저장돼 있어도 조립 화면이 열림', !(await p.locator('body').innerText()).includes('계산하는 중') && (await p.locator('.note').allInnerTexts()).join().includes('뺐습니다'), (await p.locator('.note').allInnerTexts()).join())
+}
 ok(`${part}부 콘솔 오류 없음`, !errs.length, errs.join('\n')); await p.close()
 }
 // 과제 묶음은 서로 독립이라 PAGES개씩(기본 4) 동시에 돌립니다 (저장 공간도 따로)
-const todo = (process.argv[4] ?? '10,11,12,13,14,7,8,9,3,4,5,6,20,40,21,41,22,42,23,43,24,44,25,45,26,46,27,47,28,48,29,49,30,50,1,2').split(',').map(Number)
+const todo = (process.argv[4] ?? '10,11,12,13,14,15,16,7,8,9,3,4,5,6,20,40,21,41,22,42,23,43,24,44,25,45,26,46,27,47,28,48,29,49,30,50,1,2').split(',').map(Number)
 await Promise.all(Array.from({ length: Number(process.env.PAGES ?? 4) }).map(async () => { for (let n; (n = todo.shift());) await run(n).catch(async (e) => { bad++; await pages[n]?.screenshot({ path: `${out}/stop-${n}.png` }).catch(() => {}); console.log(`FAIL ${n}부 중단:`, String(e.stack ?? e).slice(0, 700)) }) }))
 await b.close(); console.log(bad ? `실패 ${bad}` : '모두 통과'); process.exit(bad ? 1 : 0)

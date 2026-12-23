@@ -55,12 +55,12 @@ export function Panel({ doc, f, errors, glow, asking, patch, onEdit, onAsk, onSe
       case 'loft': return <><Section name="입력 형상">{choose('첫 단면', 'sketchId', f.sketchId)}{choose('끝 단면', 'toId', f.toId)}</Section>{op(f.op)}</>
       case 'sweep': return <><Section name="입력 형상">{choose('단면', 'sketchId', f.sketchId)}{choose('경로', 'pathId', f.pathId)}</Section>{op(f.op)}</>
       case 'pattern': return <><p className="sub">{nameOf(f.targetId)}을(를) 복사합니다.</p>{f.kind === 'rect' ? <div className="grid2">{N('nx', '가로 개수', 0, true)}{N('dx', '가로 간격')}{N('ny', '세로 개수', 0)}{N('dy', '세로 간격')}</div> : <div className="grid2">{N('n', '개수', 0, true)}{N('angle', '전체 각도', 0)}{N('cu', '중심 X')}{N('cv', '중심 Y')}</div>}</>
-      case 'mirror': return <><p className="sub">{nameOf(f.targetId)}을(를) 복사합니다.</p><fieldset><legend>거울의 방향</legend>{([['V', '좌우로 복사 (세로 거울)'], ['H', '위아래로 복사 (가로 거울)']] as const).map(([a, t]) => <label className="check" key={a}><input type="radio" checked={f.axis === a} onChange={() => patch({ axis: a } as any)} />{t}</label>)}</fieldset>{N('at', '거울 위치')}</>
+      case 'mirror': return <><p className="sub">{nameOf(f.targetId)}을(를) 복사합니다.</p><fieldset><legend>거울의 방향</legend>{([['V', '좌우로 복사 (세로 거울)'], ['H', '위아래로 복사 (가로 거울)']] as const).map(([a, t]) => <label className="check" key={a}><input type="radio" name={f.id} checked={f.axis === a} onChange={() => patch({ axis: a } as any)} />{t}</label>)}</fieldset>{N('at', '거울 위치')}</>
       case 'hole': return <Hole f={f} N={N} patch={patch} />
       case 'shell': return <>{N('t', '벽 두께', 0, true)}<p className="sub">고른 면이 열린 상자가 됩니다.</p></>
       case 'plane': return <><p className="sub">{FRAMES[f.plane].label}과 나란한 평면입니다. 이 평면을 고르고 [2D 스케치]를 누르면 여기에 그립니다.</p>{N('d', '떨어진 거리', undefined, true)}<p className="sub">원점에서 {Math.round(f.offset * 100) / 100}</p></>
       case 'fillet': case 'chamfer': return <>{N('size', f.type === 'fillet' ? '반지름' : '크기', 0, true)}
-        <fieldset><legend>어느 모서리</legend>{([...(f.edges.length ? [['pick', `골라 둔 모서리 ${f.edges.length}개`]] : []), ['vertical', '세로 모서리 전부'], ['top', '윗면 둘레'], ['all', '모든 모서리']] as [EdgeFeature['where'], string][]).map(([w, t]) => <label className="check" key={w}><input type="radio" checked={f.where === w} onChange={() => patch({ where: w } as any)} />{t}</label>)}</fieldset>
+        <fieldset><legend>어느 모서리</legend>{([...(f.edges.length ? [['pick', `골라 둔 모서리 ${f.edges.length}개`]] : []), ['vertical', '세로 모서리 전부'], ['top', '윗면 둘레'], ['all', '모든 모서리']] as [EdgeFeature['where'], string][]).map(([w, t]) => <label className="check" key={w}><input type="radio" name={f.id} checked={f.where === w} onChange={() => patch({ where: w } as any)} />{t}</label>)}</fieldset>
         {!f.edges.length && <p className="sub">일부만 다듬으려면 이 작업을 지우고, 3D 화면에서 모서리를 먼저 클릭한 뒤 누르세요.</p>}</>
       default: return null
     }

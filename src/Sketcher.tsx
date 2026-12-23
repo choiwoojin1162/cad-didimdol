@@ -14,7 +14,7 @@ type Props = {
   sketch: SketchFeature; mesh: MeshData | null; before: Doc; tool: Tool; snap: number; sides: number; newName: () => string
   sel: string[]; onSel: (ids: string[]) => void; /** 얽혀서 문제가 된 구속 */ warn: string[]; allMarks: boolean; arrows: boolean
   onGeo: (g: Geo, o?: GeoNote) => void; onDim: (id: string, text: string) => string | null; say: (t: string, warn?: string[]) => void
-  onIdleEsc: () => void; onMenu: (x: number, y: number) => void
+  /** 위에 다른 화면이 덮여 있으면 글쇠를 받지 않습니다 */ blocked?: boolean; onIdleEsc: () => void; onMenu: (x: number, y: number) => void
 }
 export const TIPS: Partial<Record<string, string>> = {
   select: '끌어서 움직이기 · 빈 곳을 끌어 상자로 고르기 · 치수 숫자를 누르면 고치기 · 오른쪽 버튼으로 메뉴', line: '클릭으로 잇고 시작점에서 닫기 · 60 Enter로 길이, 60 Tab 30 Enter로 길이와 각도 · A 누르면 매끄러운 호 · Esc로 끝내기', arcT: '선이나 호의 끝점을 누르고, 호가 끝날 곳을 클릭하세요',
@@ -61,7 +61,8 @@ export function Sketcher(P: Props) {
     ro.observe(svg.current!)
     return () => ro.disconnect()
   }, [])
-  useEffect(() => { setDraft(null); setTyped(''); setPicks([]); setEdit(null) }, [tool, sketch.id])
+  const drop = () => { drag.current = null; setBox(null) }
+  useEffect(() => { setDraft(null); setTyped(''); setPicks([]); setEdit(null); drop() }, [tool, sketch.id])
   const back = useMemo(() => backdrop(mesh, sketch.plane, before), [mesh, sketch.plane, sketch.id])
   const zoomFit = () => {
     const all = [...(back.box ? [[back.box[0], back.box[1]], [back.box[2], back.box[3]]] : []), ...g.cur.flatMap((c) => stroke(g, c.id))]
@@ -74,10 +75,11 @@ export function Sketcher(P: Props) {
   const state = useMemo(() => diagnose(g), [g])
   const open = useMemo(() => gaps(g), [g])
   // 치수를 바꿔 도형이 화면 밖으로 커지면 다시 맞춥니다. 일부러 확대해 둔 화면은 그대로 둡니다.
-  const inside = useRef(true)
+  const inside = useRef(true), seen = useRef(g)
   useEffect(() => {
     const w = size.w / view.k / 2, h = size.h / view.k / 2, fits = g.pts.every((p) => Math.abs(p.x - view.x) <= w && Math.abs(p.y - view.y) <= h)
-    const jump = !fits && inside.current && !draft && !drag.current
+    const grew = seen.current !== g; seen.current = g
+    const jump = grew && !fits && inside.current && !draft && !drag.current
     inside.current = fits
     if (jump) zoomFit()
   }, [g, view, size])
@@ -146,7 +148,7 @@ export function Sketcher(P: Props) {
   // 숫자를 치면 치수로 받습니다. 듣는 함수는 한 번만 붙입니다(그릴 때마다 다시 붙이면 다른 Esc 처리와 겹칠 때 키를 놓칩니다).
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {})
   onKey.current = (e) => {
-    if ((e.target as HTMLElement).matches('input,select,textarea') || e.ctrlKey || e.metaKey) return
+    if ((e.target as HTMLElement).matches('input,select,textarea') || e.ctrlKey || e.metaKey || P.blocked || (e.key === 'Escape' && e.defaultPrevented)) return
     const live = draft || (tool === 'offset' && picks.length)
     if (e.key === 'Home' || e.key === 'F6') { e.preventDefault(); return zoomFit() }
     if (e.key === 'Escape') { if (typed) { e.preventDefault(); setTyped('') } else if (live || picks.length) { e.preventDefault(); setDraft(null); setPicks([]) } else P.onIdleEsc(); return }
@@ -270,6 +272,7 @@ export function Sketcher(P: Props) {
     act(p, extra)
   }
   const move = (e: React.PointerEvent) => {
+    if (drag.current && !e.buttons) drop() // 창 밖에서 버튼을 놓았으면 끌기도 끝입니다
     const d = drag.current, p = raw(e), far = d?.client ? Math.hypot(e.clientX - d.client[0], e.clientY - d.client[1]) > 4 : false
     if (d?.pan) { if (Math.hypot(e.clientX - d.pan[0], e.clientY - d.pan[1]) > 4) d.menu = false; return setView({ ...d.view, x: d.view.x - (e.clientX - d.pan[0]) / view.k, y: d.view.y + (e.clientY - d.pan[1]) / view.k }) }
     if (d?.label) { // 치수 글자 옮기기
@@ -372,7 +375,7 @@ export function Sketcher(P: Props) {
 
   return <div className="sk">
     <svg ref={svg} className={`sketcher ${tool.startsWith('k:') ? 'con' : tool}`} viewBox={`${x0} ${-(y0 + H)} ${W} ${H}`} data-testid="sketcher" data-view={JSON.stringify(view)}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onMouseDown={(e) => e.button === 1 && e.preventDefault()} onContextMenu={(e) => e.preventDefault()} onDoubleClick={() => (tool === 'line' || tool === 'arcT') && setDraft(null)}>
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={drop} onMouseDown={(e) => e.button === 1 && e.preventDefault()} onContextMenu={(e) => e.preventDefault()} onDoubleClick={() => (tool === 'line' || tool === 'arcT') && setDraft(null)}>
       <path d={lines.minor} className="grid" strokeWidth={px * 0.6} /><path d={lines.major} className="grid major" strokeWidth={px} />
       <path d={back.path} className="back" strokeWidth={1.2 * px} />{hot && <path d={hot.path} className="back hot" strokeWidth={4 * px} />}
       <path d={`M${x0} 0H${x0 + W}`} className={`axis h${lit.has('X') ? ' on' : ''}`} strokeWidth={(lit.has('X') ? 3 : 1.6) * px} /><path d={`M0 ${-y0}V${-(y0 + H)}`} className={`axis v${lit.has('Y') ? ' on' : ''}`} strokeWidth={(lit.has('Y') ? 3 : 1.6) * px} />
