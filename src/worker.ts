@@ -22,6 +22,8 @@ const api = {
   /** 시험용: 엔진이 멈춘 상황을 흉내 냅니다 */
   hang: async () => { for (;;); },
   views: async (doc: Doc, at?: number) => K.views(doc, at),
+  iso: async (doc: Doc) => K.iso(doc),
+  stages: async (doc: Doc) => K.stages(doc),
   step: async (doc: Doc) => K.toStep(doc),
   grade: async (doc: Doc, answer: Doc) => {
     const g = K.buildShape(doc).shape

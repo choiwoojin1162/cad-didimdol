@@ -265,7 +265,7 @@ export function buildShape(input: Doc): { shape: Shape3D | null; errors: Feature
       next = combineAll(next, t.shapes, t.op)
       if (body && t.op !== 'add') {
         const after = Math.abs(measureVolume(next!))
-        if (after < 1e-3) throw new CadError(t.op === 'cut' ? 'CUT_ALL' : 'CUT_INT')
+        if (after < 1e-3) throw new CadError(t.op !== 'cut' ? 'CUT_INT' : vanished(next!, body, t.shapes) ? 'KERNEL_FAIL' : 'CUT_ALL')
         if (measureVolume(body) - after < 1e-3) throw new CadError('CUT_NO_EFFECT')
       }
       st.body = body = next
@@ -294,10 +294,20 @@ function roundsOf(s: Shape3D): Round[] {
   return [...all.values()].filter((v) => v.len > 2 * Math.PI * v.q.r * 0.6).map((v) => v.q)
 }
 /** 도면: 세 방향과 입체도, 그리고 가장 큰 구멍을 지나는 단면도 A-A. 정답은 바뀌지 않으므로 화면 쪽이 결과를 기억해 둡니다. */
-export function views(doc: Doc, at?: number): Views | null {
-  const { shape } = buildShape(doc)
-  if (!shape) return null
-  const one = (s: Shape3D, v: 'front' | 'top' | 'right' | 'iso'): FlatView => {
+export function views(doc: Doc, at?: number): Views | null { const { shape } = buildShape(doc); return shape && viewsOf(shape, at) }
+/** 입체도 하나만. 단계 카드처럼 그림이 여러 장 필요할 때 씁니다. */
+/** 단계마다 그때까지 만들어진 모형의 지문: 부피, 겉넓이, 크기, 무게중심이 한가운데에서 벗어난 정도. 놓인 방향이 달라도 같습니다. */
+export type Print = { id: string; v: number; a: number; size: number[]; off: number[] }
+export function stages(doc: Doc): Print[] {
+  const down = (l: number[]) => l.sort((x, y) => y - x)
+  return doc.flatMap((f, i) => {
+    if (['sketch', 'plane', 'material'].includes(f.type)) return []
+    const { shape } = buildShape(doc.slice(0, i + 1)); if (!shape) return []
+    const m = metrics(shape); return [{ id: f.id, v: m.volume, a: m.area, size: down([...m.size]), off: down(m.com.map((c, k) => Math.abs(c - m.min[k] - m.size[k] / 2))) }]
+  })
+}
+export function iso(doc: Doc): FlatView | null { const { shape } = buildShape(doc); return shape && flatView(shape, 'iso') }
+function flatView(s: Shape3D, v: 'front' | 'top' | 'right' | 'iso'): FlatView {
     // 원기둥의 이음매와 접해서 부드럽게 이어지는 경계는 도면에 그리지 않습니다. 등각선은 만들지 않으므로 늘 비어 있습니다.
     const lines = getOC().HLRBRep_HLRToShape.prototype; lines.Rg1LineVCompound = lines.IsoLineVCompound; lines.Rg1LineHCompound = lines.IsoLineHCompound
     // 구멍 속 이음매는 날카로운 모서리로 분류될 때가 있어 입체도에서 한 번 더 거릅니다
@@ -313,8 +323,9 @@ export function views(doc: Doc, at?: number): Views | null {
     const paths = (d: Drawing) => { try { return (d.toSVGPaths() as (string | string[])[]).flat().map(clean).filter(Boolean) } catch { return [] } }
     const [a, b] = p.visible.boundingBox.bounds
     return { visible: paths(p.visible), hidden: v === 'iso' ? [] : paths(p.hidden), box: [a[0], -b[1], b[0] - a[0], b[1] - a[1]] }
-  }
-  const m = metrics(shape), rounds = roundsOf(shape), big = rounds.filter((q) => Math.abs(q.n[0]) < 0.01).sort((a, b) => b.r - a.r)[0], x = at ?? big?.c[0]
+}
+function viewsOf(shape: Shape3D, at?: number): Views {
+  const one = flatView, m = metrics(shape), rounds = roundsOf(shape), big = rounds.filter((q) => Math.abs(q.n[0]) < 0.01).sort((a, b) => b.r - a.r)[0], x = at ?? big?.c[0]
   let cut: Views['cut'] = null
   if (x !== undefined && x > m.min[0] + 0.5 && x < m.min[0] + m.size[0] - 0.5) try {
     // 바로 그 자리에 원래 겉면이 있으면 잘린 면과 섞이므로 0.001 mm 비켜 자릅니다
@@ -337,7 +348,7 @@ export function views(doc: Doc, at?: number): Views | null {
       if (Math.abs(sum) > 1e-9 && ((p > 0 && q > 0 && r > 0) || (p < 0 && q < 0 && r < 0)) && (p * dot3(a, eye) + q * dot3(b, eye) + r * dot3(c, eye)) / sum > 0.05) return true
     } return false }
   for (const q of rounds) { const e = Math.abs(q.n[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1], h = dot3(e, q.n), u = e.map((v, i) => v - h * q.n[i]), l = Math.hypot(...u), k = [q.n[1] * u[2] - q.n[2] * u[1], q.n[2] * u[0] - q.n[0] * u[2], q.n[0] * u[1] - q.n[1] * u[0]]
-    q.seen = Array.from({ length: 12 }, (_, i) => (i * Math.PI) / 6 + 0.1).filter((t) => !blocked(q.c.map((v, i) => v + (q.r / l) * (Math.cos(t) * u[i] + Math.sin(t) * k[i])))).length >= 5 }
+    q.rim = Array.from({ length: 24 }, (_, i) => (i * Math.PI) / 12 + 0.1).map((t) => q.c.map((v, i) => v + (q.r / l) * (Math.cos(t) * u[i] + Math.sin(t) * k[i])) as P3).filter((o) => !blocked(o)); q.seen = q.rim.length >= 10 }
   return { front: one(shape, 'front'), top: one(shape, 'top'), right: one(shape, 'right'), iso: one(shape, 'iso'), cut, rounds, min: m.min, size: m.size }
 }
 
@@ -348,18 +359,26 @@ function meshVolume(s: Shape3D) {
   return v / 6
 }
 const sound = (s: Shape3D) => { const v = Math.abs(measureVolume(s)); return v < 1e-3 || Math.abs(Math.abs(meshVolume(s)) - v) < v * 0.012 + 0.5 }
+/** 파내는 것이 몸체를 다 덮지도 않는데 결과가 비었으면, 다 파인 것이 아니라 커널이 틀린 것입니다. */
+function vanished(s: Shape3D, body: Shape3D, tools: Shape3D[]) {
+  if (Math.abs(measureVolume(s)) > 1e-3) return false
+  const [lo, hi] = body.boundingBox.bounds, b = tools.map((t) => t.boundingBox.bounds)
+  return [0, 1, 2].some((k) => Math.min(...b.map((q) => q[0][k])) > lo[k] + 1e-3 || Math.max(...b.map((q) => q[1][k])) < hi[k] - 1e-3)
+}
 /** 여러 덩어리를 차례로. 한 번에 계산해서 마지막에만 검산하고, 이상할 때만 하나씩 검산하며 다시 합니다. */
 function combineAll(body: Shape3D | null, tools: Shape3D[], op: Op): Shape3D | null {
-  if (body && tools.length > 1) try { const s = tools.reduce((b, t) => (op === 'cut' ? b.cut(t) : op === 'int' ? b.intersect(t) : b.fuse(t)) as Shape3D, body); if (sound(s)) return s } catch { /* 아래에서 하나씩 */ }
+  const bad = (s: Shape3D) => op === 'cut' && !!body && vanished(s, body, tools)
+  if (body && tools.length > 1) try { const s = tools.reduce((b, t) => (op === 'cut' ? b.cut(t) : op === 'int' ? b.intersect(t) : b.fuse(t)) as Shape3D, body); if (sound(s) && !bad(s)) return s } catch { /* 아래에서 하나씩 */ }
   return tools.reduce<Shape3D | null>((b, t) => (b ? combine(b, t, op) : (t.clone() as Shape3D)), body)
 }
 /** 더하기, 빼기, 겹친 곳만. 같은 원기둥 면끼리 만나면 커널이 면을 정리하다가 몸체를 깨뜨리는 일이 있어, 결과를 재 보고 다른 방법으로 다시 합니다. */
 function combine(body: Shape3D, tool: Shape3D, op: Op): Shape3D {
   const run = (simplify: boolean, turn = false) => (op === 'cut' ? body.cut(tool, { simplify }) : op === 'int' ? body.intersect(tool, { simplify }) : turn ? tool.fuse(body, { simplify }) : body.fuse(tool, { simplify })) as Shape3D
+  const fine = (s: Shape3D) => sound(s) && !(op === 'cut' && vanished(s, body, [tool]))
   let first: Shape3D | null = null
   try { first = run(true) } catch { /* 아래에서 다른 방법으로 */ }
-  if (first && sound(first)) return first
-  for (const again of [() => (op === 'add' ? run(true, true) : null), () => run(false)]) { const s = again(); if (s && sound(s)) return s }
+  if (first && fine(first)) return first
+  for (const again of [() => (op === 'add' ? run(true, true) : null), () => run(false)]) { const s = again(); if (s && fine(s)) return s }
   return first ?? run(false)
 }
 function solidCount(s: Shape3D) {
@@ -493,7 +512,7 @@ export function grade(got: Shape3D, want: Shape3D): GradeResult {
   const checks: GradeResult['checks'] = [
     { key: 'solids', ok: g.solids === w.solids, got: g.solids, want: w.solids },
     { key: 'size', ok: gs.every((v, i) => near(v, ws[i], 0.005)), got: gs, want: ws },
-    { key: 'volume', ok: near(g.volume, w.volume, 0.001), got: g.volume, want: w.volume },
+    { key: 'volume', ok: near(g.volume, w.volume, 0.0003), got: g.volume, want: w.volume },
     { key: 'area', ok: near(g.area, w.area, 0.003), got: g.area, want: w.area },
   ]
   let best = 0

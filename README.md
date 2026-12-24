@@ -15,14 +15,23 @@ CAD를 처음 배우는 사람이 Inventor로 넘어가기 전에 "스케치 →
 | 설계 변경 | 모형 트리에서 앞 작업을 고치면 뒤가 따라 바뀜. 매개변수와 식, 순서 바꾸기, 억제, 부품 끝, 만든 과정 재생 |
 | 도면 | 세 방향 도면, 단면도 A-A, 치수가 붙은 입체 도면, 표제란 |
 | 조립 | 삽입, 메이트, 플러시, 간섭 검사. 직접 만든 부품도 조립 |
-| 과제 | 부품 19개와 조립 2개. 마지막 3개는 도면만 보고 만드는 실전 과제 |
+| 과제 | 레벨 1~15에 3개씩 부품 45개, 설계 변경 1개, 조립 2개. 레벨 15가 졸업 과제 |
 | 채점 | 크기, 부피, 겉넓이, 위치를 코드로 비교. Inventor에서 만든 STEP 파일도 비교 |
 
-아직 없는 것: AI 코치, 로그인, 서버 저장, 비스듬한 면 위의 스케치, 실제 나사산 모양, 기하 공차.
+## AI 코치
+
+다 만들면 만든 순서를 카드로 돌아보고 더 빠른 방법을 보여 줍니다. 혼자서 빠르게 만들면 다음 레벨로, 느렸거나 물어봤으면 비슷한 과제를 한 번 더 합니다.
+AI의 말은 `start.bat`으로 연 PC에 [Claude Code](https://claude.com/claude-code)가 로그인되어 있을 때만 나옵니다. 공개 주소에서는 카드와 레벨만 동작합니다.
+
+- 과정 기록과 점수(빠르기 60 + AI가 보는 과정 40): `src/journal.ts` / 미리 만든 빠른 풀이: `src/tasks*.ts`의 `fast`
+- 규칙: `src/level.ts` / AI와 주고받는 자료: `src/coach.ts` / 화면: `src/Coach.tsx` / AI 연결: `server/coach.mjs`
+- 시험: `node scripts/check-levels.mjs`(과제와 규칙), `node scripts/check-compare.mjs`(중간 모형으로 단계 비교), `node scripts/check-coach.mjs`(화면 흐름, 가짜 AI), `REAL=1`을 붙이면 실제 AI
+
+아직 없는 것: 로그인, 서버 저장, 비스듬한 면 위의 스케치, 실제 나사산 모양, 기하 공차.
 
 ## 코드 안내
 
-- 과제: `src/tasks.ts`, 조립 과제: `src/assembly.ts`. 과제를 고치면 `npm run thumbs`로 과제 모음 그림을 다시 만듭니다.
+- 과제: `src/tasks.ts`, `src/tasks-a.ts`(레벨 1~9), `src/tasks-b.ts`(레벨 11~15), 조립 과제: `src/assembly.ts`. 과제를 고치면 `npm run thumbs`로 과제 모음 그림을 다시 만듭니다.
 - 형상 계산과 채점: `src/kernel.ts`, 구속 계산: `src/sketch/solve.ts`, 도면: `src/Drawing.tsx`, `src/project.ts`
 - 시험: `npm test`(계산), `node scripts/check-ui.mjs`(서버를 켠 상태, 크롬 필요. 과제를 마우스로 만들어 보고 보이는 버튼을 전부 눌러 봅니다)
 

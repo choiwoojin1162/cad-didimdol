@@ -48,7 +48,8 @@ function Callouts({ p, rounds, side = 1 }: { p: Place; rounds: Round[]; side?: 1
     // 오른쪽 위에 가까운 원의 테두리에서 지시선을 꺼냅니다
     const c = g.filter((q) => p.v !== 'iso' || q.seen).sort((a, b) => { const A = at(p, a.c), B = at(p, b.c); return side * (B[0] - A[0]) - (B[1] - A[1]) })[0], o = at(p, c.c)
     const e = Math.abs(c.n[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1], u = e.map((v, i) => v - dot3(e, c.n) * c.n[i]), t = [c.n[1] * u[2] - c.n[2] * u[1], c.n[2] * u[0] - c.n[0] * u[2], c.n[0] * u[1] - c.n[1] * u[0]]
-    const rim = Array.from({ length: 48 }, (_, i) => { const a = (i * Math.PI) / 24; return at(p, c.c.map((v, k) => v + c.r * (Math.cos(a) * u[k] + Math.sin(a) * t[k]))) })
+    // 입체도에서는 눈에 보이는 테두리만 가리킵니다
+    const rim = p.v === 'iso' && c.rim?.length ? c.rim.map((q) => at(p, q)) : Array.from({ length: 48 }, (_, i) => { const a = (i * Math.PI) / 24; return at(p, c.c.map((v, k) => v + c.r * (Math.cos(a) * u[k] + Math.sin(a) * t[k]))) })
     return { g, o, rim, y: Math.min(...rim.map((q) => q[1])) }
   }).sort((a, b) => a.y - b.y)
   let last = -Infinity; const gap = Math.max(7, Math.min(16, (h * p.s) / Math.max(1, rows.length)))

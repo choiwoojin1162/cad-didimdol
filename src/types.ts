@@ -72,7 +72,7 @@ export type GradeResult = {
 
 export type FlatView = { visible: string[]; hidden: string[]; box: [number, number, number, number] }
 /** 원기둥이나 구멍의 테두리: 중심, 반지름, 원이 바라보는 방향 */
-export type Round = { c: [number, number, number]; r: number; n: [number, number, number]; /** 입체도에서 보이는지 */ seen?: boolean }
+export type Round = { c: [number, number, number]; r: number; n: [number, number, number]; /** 입체도에서 보이는지 */ seen?: boolean; /** 입체도에서 가려지지 않은 테두리의 점 */ rim?: [number, number, number][] }
 export type Views = Record<'front' | 'top' | 'right' | 'iso', FlatView> & {
   /** 단면도 A-A: 자른 위치(x)와 잘린 면의 윤곽(빗금 칠할 곳) */ cut: (FlatView & { at: number; hatch: string }) | null
   rounds: Round[]; min: [number, number, number]; size: [number, number, number]

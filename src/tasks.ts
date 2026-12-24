@@ -1,5 +1,8 @@
 import type { Doc, Entity, Feature, PatternFeature, PlaneName } from './types.ts'
 import type { Dim3, P3, ViewName } from './project.ts'
+import { TASKS_A } from './tasks-a.ts'
+import { TASKS_B } from './tasks-b.ts'
+import { FASTER } from './tasks-fast.ts'
 
 // 과제는 데이터입니다. 과제를 늘리려면 여기에 하나 더 적으면 됩니다.
 export type StepNeed =
@@ -12,6 +15,7 @@ export type StepNeed =
 export type Step = { text: string; inventor: string; need: StepNeed; button: string }
 export type Task = {
   id: string; level: '기본' | '중급' | '심화' | '실전'; title: string; goal: string; concept: string; dims: string[]; answer: Doc; steps: Step[]; hints: string[]
+  /** 가장 손이 덜 가는 방법. 없으면 answer가 그것입니다 */ fast?: Doc; /** 초보자가 흔히 하는 느린 방법 (검사용) */ slow?: Doc
   /** 처음부터 주어지는 부품 (설계 변경 과제) */ start?: Doc
   /** 도면에 적을 치수. 없으면 전체 크기와 구멍 지름만 저절로 적습니다 */ draw?: Dim3[]
 }
@@ -43,6 +47,8 @@ const touch = (p: [number, number], c: [number, number], r: number, side: 1 | -1
 }
 /** 레버 팔의 접선이 x = 40에서 지나는 y */
 const ARM = 16 / Math.sqrt(0.99)
+/** 윗면에 바로 뚫는 관통 구멍 */
+const hole = (id: string, z: number, u: number, v: number, d: number): Feature => ({ id, type: 'hole', name: id, plane: 'XY', offset: z, dir: 1, kind: 'simple', u, v, d, through: true, depth: 10, bd: 14, bdepth: 4 })
 const mid = (f: Feature): Feature => ({ ...f, mid: true }) as Feature
 const SUBMIT: Step = { text: '[채점]을 눌러 확인하세요.', inventor: '검사 · 측정', need: { submit: true }, button: 'submit' }
 
@@ -65,6 +71,7 @@ export const TASKS: Task[] = [
     goal: '80 × 50 × 10 판의 한가운데에 지름 16 구멍을 관통시키세요.',
     dims: ['판 80 × 50 × 10', '구멍 지름 16', '구멍 위치: 판의 한가운데'],
     answer: [sk('s1', 'XY', 0, [rect(-40, -25, 80, 50)]), ext('e1', 's1', 10), sk('s2', 'XY', 10, [circ(0, 0, 16)]), ext('e2', 's2', 10, 'cut', true)],
+    fast: [sk('s1', 'XY', 0, [rect(-40, -25, 80, 50), circ(0, 0, 16)]), ext('e1', 's1', 10)],
     steps: [
       { text: '윗면(XY) 스케치에 80 × 50 사각형을 그리세요.', inventor: '2D 스케치 · 직사각형', need: { draw: 'rect', count: 1 }, button: 'rect' },
       { text: '거리 10으로 돌출하세요.', inventor: '돌출', need: { feature: 'extrude', op: 'add', count: 1 }, button: 'extrude' },
@@ -201,6 +208,7 @@ export const TASKS: Task[] = [
       sk('s2', 'XY', 12, [circ(0, 0, 40)]), ext('e2', 's2', 20),
       sk('s3', 'XY', 0, [circ(0, 0, 20), circ(-30, -20, 8), circ(30, -20, 8), circ(-30, 20, 8), circ(30, 20, 8)]), ext('e3', 's3', 1, 'cut', true),
     ],
+    fast: [sk('s1', 'XY', 0, [rect(-40, -30, 80, 60), circ(0, 0, 20)]), ext('e1', 's1', 12), sk('s2', 'XY', 12, [circ(0, 0, 40), circ(0, 0, 20)]), ext('e2', 's2', 20), hole('h1', 12, -30, -20, 8), pat('p1', 'h1', { nx: 2, dx: 60, ny: 2, dy: 40 })],
     steps: [],
     hints: ['큰 덩어리부터: 판 → 원기둥 → 구멍 순서가 편합니다.', '구멍 5개는 스케치 하나에 모두 그려 한 번에 관통할 수 있습니다.'],
   },
@@ -213,6 +221,7 @@ export const TASKS: Task[] = [
       sk('s2', 'XZ', 0, [circ(60, 50, 25)]), ext('e2', 's2', 1, 'cut', true),
       sk('s3', 'XY', 15, [circ(15, -20, 10), circ(105, -20, 10)]), ext('e3', 's3', 1, 'cut', true),
     ],
+    fast: [sk('s1', 'XZ', 0, [rect(-60, 0, 120, 15), rect(-25, 0, 50, 50), circ(0, 50, 50)]), ext('e1', 's1', 40), sk('s2', 'XZ', 0, [circ(0, 50, 25)]), ext('e2', 's2', 1, 'cut', true), hole('h1', 15, 45, -20, 10), { id: 'm1', type: 'mirror', name: 'm1', targetId: 'h1', axis: 'V', at: 0 }],
     steps: [], hints: ['정면(XZ)에서 사각형 2개와 원 1개를 겹쳐 그리면 한 번에 돌출됩니다.', '정면 스케치를 돌출하면 앞쪽(Y가 작아지는 쪽)으로 나옵니다. 바닥 구멍의 Y 좌표가 음수가 됩니다.'],
   },
   {
@@ -252,6 +261,8 @@ export const TASKS: Task[] = [
     answer: [sk('s1', 'XY', 0, [rect(-50, -30, 100, 60), ...[[-38, -18], [38, -18], [-38, 18], [38, 18]].map(([x, y]) => circ(x, y, 10))]), ext('e1', 's1', 12),
       sk('s2', 'XZ', 0, [line([-35, 12], [35, 12], touch([35, 12], [0, 55], 22, 1), touch([-35, 12], [0, 55], 22, -1))]), mid(ext('e2', 's2', 12)),
       sk('s3', 'XZ', 0, [circ(0, 55, 44)]), mid(ext('e3', 's3', 50)), sk('s4', 'XZ', 0, [circ(0, 55, 26)]), mid(ext('e4', 's4', 60, 'cut'))],
+    fast: [sk('s1', 'XY', 0, [rect(-50, -30, 100, 60)]), ext('e1', 's1', 12), hole('h1', 12, -38, -18, 10), pat('p1', 'h1', { nx: 2, dx: 76, ny: 2, dy: 36 }),
+      sk('s2', 'XZ', 0, [line([-35, 12], [35, 12], touch([35, 12], [0, 55], 22, 1), touch([-35, 12], [0, 55], 22, -1))]), mid(ext('e2', 's2', 12)), sk('s3', 'XZ', 0, [circ(0, 55, 44)]), mid(ext('e3', 's3', 50)), sk('s4', 'XZ', 0, [circ(0, 55, 26)]), mid(ext('e4', 's4', 60, 'cut'))],
     draw: [...D([-50, -30, 0], [50, -30, 0], ['front', DN, 2.7], ['iso', FR, 3]), ...D([-35, -6, 12], [35, -6, 12], ['front', DN, 3.1]), ...D([50, -30, 0], [50, 30, 0], ['iso', R, 3], ['cut', DN, 2]), ...D([-50, -30, 0], [-50, 30, 0], ['top', L, 2]),
       ...D([-50, -30, 0], [-50, -30, 12], ['front', L], ['iso', L]), ...D([50, 0, 0], [0, 0, 55], ['front', R, 1]), ...D([-38, -18, 12], [38, -18, 12], ['top', FR, 3], ['iso', FR, 2]), ...D([38, -18, 12], [38, 18, 12], ['top', R, 2.6], ['iso', R, 2]),
       ...D([0, -25, 77], [0, 25, 77], ['cut', UP], ['iso', UP]), ...D([0, -6, 12], [0, 6, 12], ['cut', UP, 1.6])],
@@ -277,4 +288,5 @@ export const TASKS: Task[] = [
       ...D([0, -45, 0], [0, -45, 12], ['iso', L, 6]), ...D([-31.82, -31.82, 0], [-31.82, -31.82, 40], ['iso', [-1, -1, 0], 3.5])],
     steps: [], hints: ['단면의 오른쪽 절반만 정면(XZ)에 그려서 파란 축 둘레로 [회전]하면 원판, 목, 구멍이 한 번에 나옵니다.', '절반만 그리므로 지름은 반으로 나눈 값에 찍습니다. 지름 90이면 축에서 45입니다. 스케치 탭의 [눈금 맞춤]을 1 mm로 바꾸면 찍기 쉽습니다.', '볼트 구멍은 축에서 34 떨어진 곳에 하나만 뚫고 [원형 패턴]으로 6개를 만드세요.'],
   },
+  ...TASKS_A, ...TASKS_B.map((t) => (FASTER[t.id] ? { ...t, fast: FASTER[t.id] } : t)),
 ]

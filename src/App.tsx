@@ -21,6 +21,10 @@ import { measure3, type Pick3 } from './measure.ts'
 import { CON, info } from './sketch/edit.ts'
 import { empty, look, remove, type Geo, type GeoType } from './sketch/geo.ts'
 import { regions } from './sketch/regions.ts'
+import { ask, bare, FRESH, label, ping, placing, plain, plainPlace, review, revive, story, bestOf, type Note, type Placing, type Review, type Run, type Stage, type State } from './coach.ts'
+import { candidates, cost, isFast, LEVELS, levelOf, margin, place, type Placed } from './level.ts'
+import { begin, diff, reviveJournal, sections, speed, tally, tidy, write, type Section, type Item, type Journal, type Try } from './journal.ts'
+import { Intro, LevelIntro, Notes, Quest, ReviewSheet } from './Coach.tsx'
 
 const uid = () => Math.random().toString(36).slice(2, 8)
 const load = <T,>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k)!) ?? d } catch { return d } }
@@ -35,10 +39,14 @@ const download = (b: Blob, name: string) => {
 }
 const isSketch = (f: Feature | undefined | null): f is SketchFeature => f?.type === 'sketch'
 /** 예전에 저장한 것도, 과제가 처음 내주는 부품도 같은 문으로 들어옵니다 */
-const openDoc = (id: string): Doc => { const d = load<Doc | null>(`dd.doc.${id}`, null)
+const openDoc = (id: string, key = id): Doc => { const d = load<Doc | null>(`dd.doc.${key}`, null)
   // 여는 순간 새 형식으로 덮어 저장되므로, 예전 형식의 원본은 한 부 남겨 둡니다
-  if (Array.isArray(d) && d.some((f) => isSketch(f) && f.entities)) save(`dd.before.${id}`, d)
+  if (Array.isArray(d) && d.some((f) => isSketch(f) && f.entities)) save(`dd.before.${key}`, d)
   try { const r = resolve(nameDims(normalize(d ?? TASKS.find((t) => t.id === id)?.start ?? []))).doc; return r.every((f) => !('plane' in f) || Object.hasOwn(FRAMES, f.plane)) ? r : [] } catch { return [] } }
+/** 코치가 내준 과제는 늘 빈 화면에서 시작합니다. 그냥 연습하던 작업과 섞이지 않게 따로 저장합니다. */
+const keyOf = (run: Run | null, id: string) => (run?.on && run.task === id ? `q.${id}` : id)
+type Over = null | { k: 'intro' } | { k: 'notes' } | { k: 'level'; lv: number; task: string; busy?: boolean; place?: Placing | null }
+  | { k: 'review'; lv: number; task: string; doc: Doc; asked: number; up: boolean; pool: string[]; r: Review; busy: boolean; journal: Journal; secs: Section[] | null }
 type Log = { t: string; task: string; action: string; detail?: unknown }
 type Graded = { from: 'app' | 'step'; result: GradeResult } | null
 type Cut = { plane: PlaneName; at: number; flip: boolean }
@@ -60,7 +68,10 @@ export function App() {
   const [taskId, setTaskId] = useState(() => load('dd.task', 'block'))
   const task = TASKS.find((t) => t.id === taskId) ?? null
   const asm = ASM.find((t) => t.id === taskId) ?? null
-  const [hist, setHist] = useState<{ past: Doc[]; doc: Doc; next: Doc[] }>(() => ({ past: [], doc: openDoc(taskId), next: [] }))
+  const [coach, setCoach] = useState<State>(() => revive(load('dd.coach', FRESH)))
+  const [guide, setGuide] = useState(() => load('dd.guide', true))
+  const quest = coach.run?.on && coach.run.task === taskId ? coach.run : null, docKey = keyOf(coach.run, taskId)
+  const [hist, setHist] = useState<{ past: Doc[]; doc: Doc; next: Doc[] }>(() => ({ past: [], doc: openDoc(taskId, docKey), next: [] }))
   const doc = hist.doc
   const [built, setBuilt] = useState<BuildResult>({ mesh: null, metrics: null, errors: [] })
   const [busy, setBusy] = useState(false)
@@ -77,7 +88,7 @@ export function App() {
   const [selId, setSelId] = useState<string | null>(null)
   const [ents, setEnts] = useState<string[]>([])
   const [picked, setPicked] = useState<PickedFace | null>(null)
-  const [guide, setGuide] = useState(() => load('dd.guide', true))
+  const guideOn = quest ? quest.guide : guide, testing = quest?.kind === 'test'
   const [showGhost, setShowGhost] = useState(false)
   const [target, setTarget] = useState<MeshData | null>(null)
   const [graded, setGraded] = useState<Graded>(null)
@@ -102,12 +113,24 @@ export function App() {
   const [dialog, setDialog] = useState<'params' | 'help' | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
+  const [over, setOver] = useState<Over>(() => (coach.seen ? null : { k: 'intro' }))
+  const [coachOn, setCoachOn] = useState<boolean | null>(null), [asking2, setAsking2] = useState(false), [askErr, setAskErr] = useState(''), [point, setPoint] = useState(''), turn = useRef(0)
+  useEffect(() => { ping().then(setCoachOn) }, [])
+  useEffect(() => save('dd.coach', coach), [coach])
   const log = useRef<Log[]>(null!)
   log.current ??= list('dd.log')
   const merge = useRef({ key: '', t: 0 })
   const fileRef = useRef<HTMLInputElement>(null)
 
+  // 과정 기록: 코치 과제를 하는 동안의 시행착오를 모두 적습니다
+  const journal = useRef<Journal>(null!); journal.current ??= reviveJournal(load('dd.journal', null), taskId)
+  const jot = (...l: Omit<Item, 's'>[]) => { if (!quest || quest.passed) return; journal.current = write(journal.current, l); save('dd.journal', journal.current) }
+  const jotRef = useRef(jot); jotRef.current = jot
+  const seenDoc = useRef<{ key: string; doc: Doc }>({ key: docKey, doc: hist.doc }), undoing = useRef(false)
   const record = useCallback((action: string, detail?: unknown) => {
+    if (action === 'blocked') jotRef.current({ k: '막힘', text: `할 수 없는 때에 누름: ${ERRORS[detail as keyof typeof ERRORS] ?? detail}` })
+    if (action === 'hint') jotRef.current({ k: '도움', text: '힌트를 봄' }); if (action === 'ghost' && detail) jotRef.current({ k: '도움', text: '정답을 겹쳐 봄' }); if (action === 'guide' && detail) jotRef.current({ k: '도움', text: '단계 안내를 켬' })
+    if (action === 'quest.ask') jotRef.current({ k: '도움', text: `질문: ${String(detail).slice(0, 80)}` })
     log.current = [...log.current.slice(-1999), { t: new Date().toISOString(), task: taskId, action, detail }]
     save('dd.log', log.current)
   }, [taskId])
@@ -129,12 +152,15 @@ export function App() {
     setBusy(false)
   }, [])
   useEffect(() => {
+    const was = seenDoc.current; seenDoc.current = { key: docKey, doc }
+    if (was.key === docKey && was.doc !== doc) try { jotRef.current(...diff(was.doc, doc, undoing.current)) } catch { /* 기록하지 못해도 만드는 일은 계속됩니다 */ }
+    undoing.current = false
     ++ticket.current; ++asked.current
     pending.current = doc
     setBusy(true)
     pump()
-    save(`dd.doc.${taskId}`, doc)
-  }, [doc, taskId])
+    save(`dd.doc.${docKey}`, doc)
+  }, [doc, docKey])
   useEffect(() => {
     let live = true
     setTarget(null)
@@ -143,7 +169,7 @@ export function App() {
     return () => { live = false }
   }, [taskId])
   const errKey = built.errors.map((e) => e.code).join()
-  useEffect(() => { if (errKey) record('error', built.errors) }, [errKey])
+  useEffect(() => { if (errKey) { record('error', built.errors); jotRef.current(...built.errors.map((e) => ({ k: '오류' as const, text: `${doc.find((f) => f.id === e.featureId)?.name ?? '작업'}: ${ERRORS[e.code]}` }))) } }, [errKey])
 
   // 단면 보기: 미는 동안에는 가장 최근 위치만 계산합니다
   const cutting = useRef(false), wantCut = useRef<[Doc, Cut] | null>(null), cutOff = useRef(0)
@@ -169,7 +195,7 @@ export function App() {
     if (dir === 'undo' ? !h.past.length : !h.next.length) return
     const doc2 = dir === 'undo' ? h.past.at(-1)! : h.next[0]
     setHist(dir === 'undo' ? { past: h.past.slice(0, -1), doc: doc2, next: [h.doc, ...h.next] } : { past: [...h.past, h.doc], doc: doc2, next: h.next.slice(1) })
-    merge.current.key = ''
+    merge.current.key = ''; undoing.current = true
     if (sketchId && !doc2.some((f) => f.id === sketchId)) setSketchId(null)
     setGraded(null); setPicked(null); setWarn([]); setAsking(null); record(dir)
   }
@@ -220,8 +246,10 @@ export function App() {
   }
   const addTwo = (kind: 'loft' | 'sweep') => {
     calm()
-    const l = freeSketch(), shut = l.filter((s) => regions(s.geo).regions.length), open = l.filter((s) => s.geo.cur.some((c) => !c.aux) && !regions(s.geo).regions.length)
-    const [a, b] = kind === 'loft' ? shut.slice(-2) : [shut.at(-1), open.at(-1)]
+    // 고른 스케치를 먼저 쓰고, 경로는 이미 쓴 것도 다시 씁니다 (관의 겉과 속은 같은 길을 따라갑니다)
+    const line = (s: SketchFeature) => s.geo.cur.some((c) => !c.aux) && !regions(s.geo).regions.length
+    const l = [...freeSketch().filter((s) => s !== sel), ...(isSketch(sel) ? [sel] : [])], shut = l.filter((s) => regions(s.geo).regions.length), open = l.filter(line)
+    const [a, b] = kind === 'loft' ? shut.slice(-2) : [shut.at(-1), open.at(-1) ?? doc.filter((f): f is SketchFeature => isSketch(f) && line(f)).at(-1)]
     if (!a || !b) { setNote(kind === 'loft' ? '로프트는 나란히 떨어진 두 평면에 닫힌 모양을 하나씩 그려야 합니다. [작업평면]으로 두 번째 평면을 만들 수 있습니다.' : '스윕은 스케치가 두 개 필요합니다. 닫힌 단면 하나, 그리고 그 단면이 따라갈 열린 선 하나를 다른 평면에 그려 주세요.'); record('blocked', kind); return }
     const id = uid(), f: Feature = kind === 'loft' ? { id, type: 'loft', name: name('로프트'), sketchId: a.id, toId: b.id, op: 'add' } : { id, type: 'sweep', name: name('스윕'), sketchId: a.id, pathId: b.id, op: 'add' }
     commit(insert(doc, f)); setSelId(id); setPicked(null); record(`feature.${kind}`)
@@ -269,7 +297,7 @@ export function App() {
     const mine = list<{ name: string; doc: Doc }>('dd.parts', isPart), base = title.replace(/^\d+\. /, '')
     let n = base, i = 2
     while (mine.some((m) => m.name === n)) n = `${base} ${i++}`
-    save('dd.parts', [...mine, { name: n, doc }]); setNote(`'${n}'을(를) 내 부품에 보관했습니다. 과제 목록의 [${ASM.find((t) => t.free)!.title}]에서 꺼내 합칠 수 있습니다.`); record('part.save', n)
+    save('dd.parts', [...mine, { name: n, doc }]); setNote(`'${n}'을(를) 내 부품에 보관했습니다. 과제 목록의 [${bare(ASM.find((t) => t.free)!.title)}]에서 꺼내 합칠 수 있습니다.`); record('part.save', n)
   }
   const removeFeature = (id: string) => {
     const gone = family(doc, id) // 이 작업을 바탕으로 만든 작업도 함께 지웁니다
@@ -298,16 +326,83 @@ export function App() {
     onGeo({ ...sketch.geo, cur: sketch.geo.cur.map((c) => { if (!cur.includes(c)) return c; const { aux, ...r } = c; void aux; return (on ? { ...r, aux: true } : r) as typeof c }) }, { act: 'sketch.aux' })
   }
 
-  const switchTask = (id: string) => {
-    setTaskId(id); save('dd.task', id)
-    setHist({ past: [], doc: openDoc(id), next: [] })
+  const open = (id: string, d: Doc) => {
+    setTaskId(id); save('dd.task', id); turn.current++; setAsking2(false); setAskErr(''); setPoint('')
+    setHist({ past: [], doc: d, next: [] })
     setBuilt({ mesh: null, metrics: null, errors: [] })
     calm(); setSketchId(null); setSelId(null); setPicked(null); setHints(0); setShowGhost(false); setNote(''); setEdges([]); setGrow(null); setCut(null); setCom(false); setDialog(null); setWarn([])
   }
+  /** 과제 모음에서 고르면 코치 과제는 잠시 놓아 둡니다. 나중에 이어서 할 수 있습니다. */
+  const switchTask = (id: string) => { setCoach((c) => (c.run ? { ...c, run: { ...c.run, on: false } } : c)); open(id, openDoc(id)) }
+
+  // ---------- 코치와 퀘스트 ----------
+  const noted = (c: State, ...n: [Stage, Note['by'], string][]): State => ({ ...c, notes: [...c.notes, ...n.map(([stage, by, text]) => ({ t: new Date().toISOString(), stage, by, text }))].slice(-200) })
+  const nameOf = (id: string) => label(TASKS.find((t) => t.id === id)!)
+  const startQuest = (id: string, kind: Run['kind'], o: { guide?: boolean } = {}) => {
+    const run: Run = { task: id, kind, asked: o.guide ? 1 : 0, guide: !!o.guide, fails: 0, chat: [], on: true }
+    setCoach((c) => noted({ ...c, seen: true, run }, ['실행', '학생', `${kind === 'test' ? '레벨 테스트' : '과제'} 시작: ${nameOf(id)}`])); setOver(null)
+    journal.current = begin(id); save('dd.journal', journal.current); seenDoc.current = { key: '', doc: [] }
+    open(id, resolve(nameDims(normalize(TASKS.find((t) => t.id === id)?.start ?? []))).doc)
+    record('quest.start', { id, kind })
+  }
+  const resume = () => { const run = coach.run; if (!run) return; setCoach({ ...coach, run: { ...run, on: true } }); open(run.task, openDoc(run.task, `q.${run.task}`)) }
+  /** 힌트, 단계 안내, 정답 겹치기, 질문은 모두 도움을 받은 것으로 셉니다 */
+  const helped = (more: Partial<Run> = {}) => setCoach((c) => (c.run?.on && c.run.task === taskId ? { ...c, run: { ...c.run, ...(c.run.passed ? {} : { asked: c.run.asked + 1 }), ...more } } : c))
+  const startTest = () => { setCoach((c) => ({ ...c, seen: true, test: [], lv: 0, tried: [], tip: '', goal: '' })); startQuest(LEVELS[2].ids[0], 'test') }
+  const startAt = (lv: number, tried: string[] = [], o: { place?: Placing | null; busy?: boolean } = {}) => {
+    setCoach((c) => ({ ...c, seen: true, lv, tried, tip: '' })); setOver({ k: 'level', lv, task: candidates(lv, tried)[0], ...o })
+  }
+  /** 레벨 테스트의 다음 걸음: 한 문제 더, 또는 시작할 레벨을 알려 줍니다 */
+  const advance = (test: Placed[]) => {
+    const p = place(test)
+    if ('test' in p) return startQuest(LEVELS[p.test - 1].ids[0], 'test')
+    const tried = test.filter((t) => t.lv === p.start).map((t) => LEVELS[t.lv - 1].ids[0]), my = ++turn.current, base = plainPlace(test, p.start)
+    calm(); startAt(p.start, tried, { place: coachOn ? null : base, busy: !!coachOn })
+    const end = (v: Placing) => { setCoach((c) => noted({ ...c, goal: v.goal, run: c.run && { ...c.run, passed: true } }, ['점검', '코드', `레벨 테스트 결과: 레벨 ${p.start}에서 시작`], ['목표', v.by, v.goal])); if (my === turn.current) setOver((o) => (o?.k === 'level' ? { ...o, place: v, busy: false } : o)) }
+    if (!coachOn) return end(base)
+    const made = test.filter((t) => t.how !== 'fail').map((t) => { const id = LEVELS[t.lv - 1].ids[0], d = openDoc(id, `q.${id}`); return { task: nameOf(id), steps: story(d).map((s) => s.say), mine: cost(d), best: cost(bestOf(TASKS.find((q) => q.id === id)!)) } })
+    placing(test, p.start, made).then(end, () => end(base))
+  }
+  const giveUp = () => { const l = levelOf(taskId); if (!l || !quest) return; const test: Placed[] = [...coach.test, { lv: l.lv, how: 'fail' }]; setCoach((c) => noted({ ...c, test }, ['점검', '학생', `레벨 ${l.lv} 테스트를 넘기지 못함`])); record('quest.giveup'); advance(test) }
+  /** 채점을 통과했을 때: 빠른지 재고, 레벨을 정하고, 돌아보기를 엽니다 */
+  const passed = (d: Doc) => {
+    const t = TASKS.find((q) => q.id === taskId)!, l = levelOf(taskId)
+    if (!quest || !l) return
+    const mine = cost(d), best = cost(bestOf(t)), fast = isFast(mine, best), asked = quest.asked, sum = `${nameOf(t.id)} 통과. 손 작업 ${mine}번(빠른 방법 ${best}번), 도움 ${asked}번`
+    const j = journal.current, sp = speed(mine, best, margin(best)), at = new Date().toISOString(), steps = tidy(j, d), keep = (marks?: Try['marks'], moments: Try['moments'] = []) => { const old = list<Try>('dd.tries', (q) => typeof q.t === 'string' && typeof q.task === 'string').filter((q) => q.t !== at); save('dd.tries', [...old, { t: at, task: t.id, lv: l.lv, kind: quest.kind, mine, best, speed: sp, marks, tally: tally(j), steps, moments }].slice(-40)) }
+    keep()
+    record('quest.pass', { mine, best, asked, kind: quest.kind })
+    if (quest.kind === 'test') { setCoach((c) => noted({ ...c, run: { ...quest, passed: true }, test: [...c.test, { lv: l.lv, how: fast && !asked ? 'fast' : 'slow' }] }, ['점검', '코드', sum])); return }
+    const up = fast && !asked, tried = [...new Set([...coach.tried, t.id])], lv = up ? Math.min(15, l.lv + 1) : l.lv, pool = up && l.lv === 15 ? [] : candidates(lv, up ? [] : tried, t.id)
+    const input = { task: t, lv: l.lv, doc: d, asked, up, tip: coach.tip, pool, journal: j, secs: [] as Section[] }, base = plain(input), my = ++turn.current
+    setCoach((c) => noted({ ...c, lv, tried: up ? [] : tried, tip: base.tip, graduated: c.graduated || (up && l.lv === 15), run: { ...quest, passed: true } }, ['점검', '코드', sum], ['계획', '코드', up ? (l.lv === 15 ? '졸업' : `레벨업: 레벨 ${lv} 시작`) : '비슷한 과제를 한 번 더']))
+    setOver({ k: 'review', lv: l.lv, task: t.id, doc: d, asked, up, pool, r: base, busy: !!coachOn, journal: j, secs: null })
+    // 두 방법의 중간 모형을 단계마다 만들어 견줍니다. 계산이 안 되면 빈 목록이고, 화면과 AI에게 그렇게 알립니다.
+    const right = bestOf(t), cmp = Promise.all([cad.stages(active(normalize(d))), cad.stages(right)]).catch(() => null).then((v) => { const secs = v ? sections(steps, tidy(begin(t.id), right), ...v) : []; if (my === turn.current) setOver((o) => (o?.k === 'review' ? { ...o, secs } : o)); return secs })
+    if (!coachOn) return
+    cmp.then((secs) => review({ ...input, secs })).then((r) => { keep(r.marks, r.moments.flatMap((m) => (j.items[m.no] ? [{ ...j.items[m.no], say: m.say }] : []))); setCoach((c) => noted({ ...c, tip: r.tip }, ...(r.weak ? [['점검', 'AI', `약한 점: ${r.weak}`] as [Stage, 'AI', string]] : []), ...(r.tip ? [['개선', 'AI', r.tip] as [Stage, 'AI', string]] : []), ...(r.nextWhy ? [['계획', 'AI', `추천: ${nameOf(r.next)}. ${r.nextWhy}`] as [Stage, 'AI', string]] : []))); return r }, () => base)
+      .then((r) => { if (my === turn.current) setOver((o) => (o?.k === 'review' ? { ...o, r, busy: false } : o)) })
+  }
+  const nextQuest = (id: string, up: boolean) => { if (up) setOver({ k: 'level', lv: coach.lv, task: id }); else startQuest(id, 'learn') }
+  const goOn = () => { if (coach.run?.kind === 'test' && !coach.lv) return advance(coach.test); if (!coach.lv) return setOver({ k: 'intro' }); const id = candidates(coach.lv, coach.tried, coach.run?.task)[0]; nextQuest(id, !coach.tried.length || coach.run?.kind === 'test') }
+  const question = async (q: string) => {
+    if (!task || !quest) return
+    const my = ++turn.current, chat = quest.chat; helped(); setAsking2(true); setAskErr(''); record('quest.ask', q)
+    try {
+      const recent = log.current.filter((l) => l.task === taskId).slice(-12).map((l) => `${l.action}${l.detail === undefined ? '' : ` ${JSON.stringify(l.detail).slice(0, 80)}`}`)
+      const a = await ask(q, { task, doc, built, sketch, graded: graded?.result ?? null, recent, chat })
+      if (my !== turn.current) return
+      setCoach((c) => noted(c.run ? { ...c, run: { ...c.run, chat: [...c.run.chat, { q, cause: a.cause, next: a.next }].slice(-20) } } : c, ['실행', 'AI', `질문 "${q.slice(0, 60)}"에 답함: ${a.next || a.cause}`]))
+      if (['sweep', 'loft', 'hole', 'fillet', 'chamfer', 'shell', 'plane', 'rectPattern', 'circPattern', 'mirror', 'project', 'trim'].includes(a.button)) setMore(true)
+      setPoint(a.button)
+    } catch (e) { if (my === turn.current) setAskErr(e instanceof Error ? `${e.message}. 다시 물어봐 주세요.` : '코치가 답하지 못했습니다.') } finally { if (my === turn.current) setAsking2(false) }
+  }
+  useEffect(() => setPoint(''), [doc, sketchId])
   const finishGrade = (from: 'app' | 'step', result: GradeResult) => {
     setNote(''); setGraded({ from, result }); shown.current++
-    record(from === 'app' ? 'grade' : 'grade.step', { pass: result.pass, hints, guide, checks: result.checks.map((c) => [c.key, c.ok]) })
+    record(from === 'app' ? 'grade' : 'grade.step', { pass: result.pass, hints, guide: guideOn, checks: result.checks.map((c) => [c.key, c.ok]) })
     if (result.pass && task && from === 'app' && !done.includes(task.id)) { const d = [...done, task.id]; setDone(d); save('dd.done', d) }
+    if (from === 'app' && quest && !quest.passed) { if (result.pass) passed(doc); else { jot({ k: '채점', text: `떨어짐: ${gradeLines(result)[0]}` }); setCoach((c) => (c.run ? { ...c, run: { ...c.run, fails: c.run.fails + 1 } } : c)) } }
   }
   const submit = async () => {
     if (!task) return
@@ -340,6 +435,7 @@ export function App() {
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
     // 과제 모음, 대화상자, 도면이 덮고 있을 때는 뒤에 있는 작업을 건드리지 않습니다
+    if (over) { if (e.key === 'Escape' && over.k !== 'intro') { e.preventDefault(); setOver(null) } return }
     if (e.key === 'Escape' && (shelf || dialog)) { e.preventDefault(); setShelf(false); return setDialog(null) }
     if (asm || shelf || dialog || (e.target as HTMLElement).matches('input,select,textarea')) return
     if (sheet && e.key !== 'Escape') return
@@ -362,20 +458,21 @@ export function App() {
   const steps = task?.steps ?? []
   let now = 0
   steps.forEach((s, i) => { if (stepDone(s, doc, !!pass)) now = i + 1 })
-  const step = guide ? steps[now] : undefined
+  const step = guideOn ? steps[now] : undefined
   const glow = useMemo(() => {
+    if (point) return point
     if (!step) return ''
     const drawing = ['rect', 'line', 'circle', 'poly', 'slot', 'dim', 'project', 'arcC', 'k:tan'].includes(step.button)
     if (sketch) return drawing ? step.button : 'finish'
     if (drawing) return freeSketch().length ? 'edit' : 'sketch'
     return step.button
-  }, [step, sketch, doc])
+  }, [step, sketch, doc, point])
   const tool_ = (id: string, text: string, desc: string, on: () => void, o: Partial<ToolProps> = {}) => <Tool id={id} text={text} desc={desc} on={on} glow={glow === id} {...o} />
   const draw_ = (id: DrawTool, text: string, desc: string, o: Partial<ToolProps> = {}) => tool_(id, text, desc, () => setTool(id), { active: tool === id, ...o })
 
   const errs = (id: string) => built.errors.filter((e) => e.featureId === id)
   const looseSketches = useMemo(() => active(doc).filter((f) => isSketch(f) && (!used.has(f.id) || f.id === selId || (sel && needs(sel).includes(f.id)))), [doc, selId])
-  const order = [...TASKS, ...ASM], nextTask = order[order.findIndex((t) => t.id === taskId) + 1]
+  const order = [...LEVELS.flatMap((l) => l.ids.flatMap((i) => TASKS.filter((t) => t.id === i))), ...TASKS.filter((t) => !levelOf(t.id)), ...ASM], nextTask = order[order.findIndex((t) => t.id === taskId) + 1]
   const loose = doc.filter(isSketch).filter((f) => info(f.geo).state.dof > 0).map((f) => f.name)
   const pickedEdges = useMemo(() => (sel && (sel.type === 'fillet' || sel.type === 'chamfer') ? [] : edges), [edges, sel])
   const showAll = more || !task || task.level !== '기본'
@@ -405,7 +502,7 @@ export function App() {
   }
   const toggleGhost = () => {
     const on = !showGhost
-    asked.current++; stopPlay(); setSheet(null); setGraded(null); setShowGhost(on); record('ghost', on)
+    asked.current++; stopPlay(); setSheet(null); setGraded(null); setShowGhost(on); record('ghost', on); if (on) helped()
     setNote(on ? (built.mesh ? '정답을 주황색으로 겹쳤습니다. 주황색만 보이는 곳은 모자란 곳, 파란색만 보이는 곳은 남는 곳입니다.' : '정답을 주황색으로 보여 줍니다. 이 모양을 만들면 됩니다.') : '정답을 숨겼습니다.')
   }
   const replay = async () => {
@@ -426,8 +523,8 @@ export function App() {
   useEffect(() => stopPlay, [doc, taskId, selId, sketchId, dialog])
   const gallery = shelf && <Gallery now={task || asm ? taskId : 'free'} done={done} onClose={() => setShelf(false)} onPick={(id) => { setShelf(false); switchTask(id) }} />
   const picker = <><button className="shelf-open" onClick={() => { calm(); setShelf(true) }}>과제 모음 보기</button><select className="task" aria-label="과제" value={task || asm ? taskId : 'free'} onChange={(e) => switchTask(e.target.value)}>
-    {(['기본', '중급', '심화', '실전'] as const).map((lv) => <optgroup key={lv} label={lv === '실전' ? '실전: 도면 읽고 만들기' : lv}>{TASKS.filter((t) => t.level === lv).map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{t.title}</option>)}</optgroup>)}
-    <optgroup label="조립">{ASM.map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{t.title}</option>)}</optgroup><option value="free">자유 연습</option></select></>
+    {[...LEVELS.map((l) => ({ name: `레벨 ${l.lv}. ${l.name}`, l: l.ids.flatMap((i) => TASKS.filter((t) => t.id === i)) })), { name: '설계 변경', l: TASKS.filter((t) => !levelOf(t.id)) }].map((g) => <optgroup key={g.name} label={g.name}>{g.l.map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{label(t)}</option>)}</optgroup>)}
+    <optgroup label="조립">{ASM.map((t) => <option key={t.id} value={t.id}>{done.includes(t.id) ? '✓ ' : ''}{bare(t.title)}</option>)}</optgroup><option value="free">자유 연습</option></select></>
 
   // ---------- 메뉴 ----------
   const suppress = (f: Feature) => { patch(f.id, { off: f.off ? undefined : true }); record('feature.suppress', !f.off) }
@@ -467,10 +564,15 @@ export function App() {
       {m && <p className="sub">모형 트리에서 항목을 누르면 치수를 바꿀 수 있습니다. 오른쪽 버튼을 누르면 억제, 순서 바꾸기, 되돌려 보기가 있습니다.</p>}</>
   }
 
-  if (ready !== true) return <div className="boot">{ready === false ? <><b>CAD 엔진을 불러오는 중입니다</b><span>처음 한 번은 몇 초 걸립니다.</span></>
-    : <><b>CAD 엔진을 불러오지 못했습니다</b><span>{ready}</span><button onClick={() => location.reload()}>다시 불러오기</button></>}</div>
+  const cover = over?.k === 'intro' ? <Intro onStart={() => { setCoach((c) => ({ ...c, seen: true, lv: 1, tried: [], tip: '', goal: LEVELS[0].trick })); setOver({ k: 'level', lv: 1, task: LEVELS[0].ids[0] }) }} onTest={startTest} onPick={(lv) => startAt(lv)} onClose={() => { setCoach((c) => ({ ...c, seen: true })); setOver(null) }} />
+    : over?.k === 'level' ? <LevelIntro lv={over.lv} place={over.place} busy={over.busy} goal={over.place ? over.place.goal : ''} task={over.task} onClose={() => setOver(null)} onGo={() => startQuest(over.task, 'learn', { guide: over.lv === 1 && !coach.notes.some((n) => n.stage === '점검') })} />
+    : over?.k === 'review' ? <ReviewSheet key={over.task} {...over} off={!coachOn} onStay={() => setOver(null)} onNext={(id) => nextQuest(id, over.up)} />
+    : over?.k === 'notes' ? <Notes notes={coach.notes} goal={coach.goal} tries={list<Try>('dd.tries', (q) => !!q.tally && Array.isArray(q.steps) && Array.isArray(q.moments) && TASKS.some((t) => t.id === q.task))} onClose={() => setOver(null)} /> : null
 
-  if (asm) return <>{gallery}<Assembly key={asm.id} task={asm} picker={picker} record={record} blocked={shelf} saved={list(`dd.asm.${asm.id}`, (c) => !!c.move && !!c.to)} save={(l) => save(`dd.asm.${asm.id}`, l)} download={download}
+  if (ready !== true) return <>{cover}<div className="boot">{ready === false ? <><b>CAD 엔진을 불러오는 중입니다</b><span>처음 한 번은 몇 초 걸립니다.</span></>
+    : <><b>CAD 엔진을 불러오지 못했습니다</b><span>{ready}</span><button onClick={() => location.reload()}>다시 불러오기</button></>}</div></>
+
+  if (asm) return <>{cover}{gallery}<Assembly key={asm.id} task={asm} picker={picker} record={record} blocked={shelf || !!over} saved={list(`dd.asm.${asm.id}`, (c) => !!c.move && !!c.to)} save={(l) => save(`dd.asm.${asm.id}`, l)} download={download}
     savedParts={list('dd.asmparts', (q) => isPart(q) && !!q.start && typeof q.id === 'string')} saveParts={(p) => save('dd.asmparts', p)}
     library={asm.free ? [{ group: '내 부품', items: list('dd.parts', isPart) }, { group: '과제에서 만든 것', items: [...TASKS.map((t) => ({ name: t.title.replace(/^\d+\. /, ''), doc: load<Doc>(`dd.doc.${t.id}`, []) })), { name: '자유 연습', doc: load<Doc>('dd.doc.free', []) }].filter((q) => Array.isArray(q.doc) && q.doc.length > 1) }, { group: '기본 부품', items: STANDARD }] : []}
     next={nextTask && <button className="primary" onClick={() => switchTask(nextTask.id)}>다음 과제</button>}
@@ -491,11 +593,11 @@ export function App() {
   const measured = meas && built.mesh ? measure3(built.mesh, meas) : [], c = cut && built.metrics ? (() => { const N = FRAMES[cut.plane].n, k = N.findIndex((v) => v), a = built.metrics!.min[k] * N[k], b = (built.metrics!.min[k] + built.metrics!.size[k]) * N[k]; return { lo: Math.min(a, b), hi: Math.max(a, b) } })() : null
   const st = sketch && info(sketch.geo).state
 
-  return <div className="app">
+  return <>{cover}<div className="app">
     <header className="bar">
-      <TitleBar title={title} undo={hist.past.length ? () => travel('undo') : undefined} redo={hist.next.length ? () => travel('redo') : undefined}>
+      <TitleBar title={task ? label(task) : title} undo={hist.past.length ? () => travel('undo') : undefined} redo={hist.next.length ? () => travel('redo') : undefined}>
         <button onClick={saveMine}>내 부품에 보관</button><button onClick={saveStep}>STEP 저장</button>{task && <button onClick={() => fileRef.current!.click()}>Inventor STEP 비교</button>}
-        <button onClick={() => download(new Blob([JSON.stringify({ task: taskId, doc, metrics: built.metrics, errors: built.errors, log: log.current }, null, 1)], { type: 'application/json' }), '디딤돌_기록.json')}>조작 기록 저장</button>
+        <button onClick={() => download(new Blob([JSON.stringify({ task: taskId, doc, metrics: built.metrics, errors: built.errors, log: log.current, tries: load('dd.tries', []), journal: journal.current }, null, 1)], { type: 'application/json' }), '디딤돌_기록.json')}>조작 기록 저장</button>
         <button disabled={!doc.length} onClick={() => { commit(normalize(task?.start ?? [])); calm(); setSketchId(null); setSelId(null); setPicked(null); setCut(null); record('reset') }}>처음부터 다시</button><button onClick={() => setDialog('help')}>단축키</button>
         <input ref={fileRef} type="file" accept=".stp,.step" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) compareStep(f) }} /></TitleBar>
       <Tabs tabs={[{ text: '3D 모형', active: !sketch, on: finishSketch }, { text: '스케치', active: !!sketch, on: () => { if (isSketch(sel)) editSketch(sel.id); else clickSketch() } }]} />
@@ -532,7 +634,7 @@ export function App() {
           : <Group name="더 보기">{tool_('more', '기능 펼치기', '모깎기, 모따기, 구멍, 쉘, 스윕, 작업평면, 패턴, 미러를 보여 줍니다.', () => { setMore(true); save('dd.more', true) })}</Group>}
         <Group name="검사">{task && tool_('submit', '채점', '정답과 크기, 부피, 위치를 비교합니다.', submit)}
           <Stack>{tool_('drawing', '도면', '세 방향에서 본 그림, 단면도, 치수가 붙은 입체 도면을 봅니다. 다시 누르면 닫힙니다.', openSheet, { small: true, active: !!sheet })}
-            {task && tool_('ghost', '정답 겹치기', '정답을 주황색으로 겹쳐 봅니다.', toggleGhost, { small: true, active: showGhost })}</Stack>
+            {task && !testing && tool_('ghost', '정답 겹치기', '정답을 주황색으로 겹쳐 봅니다.', toggleGhost, { small: true, active: showGhost })}</Stack>
           <Stack>{tool_('measure', '측정', '면과 모서리를 클릭해 길이, 지름, 거리, 각도를 잽니다.', toggleMeasure, { small: true, active: !!meas, hot: 'M' })}{tool_('section', '단면 보기', '부품을 잘라 속을 들여다봅니다. 부품 자체는 바뀌지 않습니다.', toggleCut, { small: true, active: !!cut })}{showAll && tool_('param', '매개변수', '숫자에 이름을 붙이고 식으로 연결합니다.', () => setDialog('params'), { small: true })}</Stack></Group>
       </div>}
     </header>
@@ -562,7 +664,7 @@ export function App() {
           if (f) { if (choosing) choose(f); else { setSelId(null); if (!showAll) setMore(true); setNote('면을 골랐습니다. [2D 스케치]로 이 면에 그리거나, [구멍]으로 이 자리에 뚫거나, [쉘]로 이 면을 열 수 있습니다.') } }
           else setNote(why === 'curved' ? '둥근 면에는 스케치할 수 없습니다. 평평한 면을 고르세요.' : why === 'slanted' ? '기울어진 면은 아직 지원하지 않습니다.' : '')
         }} />
-      {sketch && <Sketcher blocked={!!dialog || shelf || !!sheet} sketch={sketch} mesh={backMesh} before={before} tool={tool} snap={snap} sides={sides} sel={ents} onSel={setEnts} warn={warn} allMarks={allMarks} arrows={arrows} newName={() => { const h = names(doc); let i = 0; while (Object.hasOwn(h, `d${i}`)) i++; return `d${i}` }}
+      {sketch && <Sketcher blocked={!!dialog || shelf || !!sheet || !!over} sketch={sketch} mesh={backMesh} before={before} tool={tool} snap={snap} sides={sides} sel={ents} onSel={setEnts} warn={warn} allMarks={allMarks} arrows={arrows} newName={() => { const h = names(doc); let i = 0; while (Object.hasOwn(h, `d${i}`)) i++; return `d${i}` }}
         onGeo={onGeo} onDim={onDim} say={say} onIdleEsc={() => { if (tool === 'select') setEnts([]); setTool('select') }} onMenu={(x, y) => setMenu({ x, y, items: sketchMenu() })} />}
       {sketch && <p className="tip">{tool.startsWith('k:') ? `[${CON[tool.slice(2) as GeoType].name}] ${CON[tool.slice(2) as GeoType].pick}` : TIPS[tool]}{tool === 'poly' && <label> · 변 <input type="number" aria-label="그릴 변의 수" min={3} max={24} value={sides} onChange={(e) => setSides(Math.min(24, Math.max(3, Math.round(Number(e.target.value)) || 3)))} /></label>}</p>}
       {meas && !sketch && <section className="float" data-testid="measured"><header><b>측정</b><button className="link" onClick={() => setMeas(null)}>닫기</button></header>{cut ? <p>단면을 보는 동안에는 잴 수 없습니다.</p> : measured.length ? <dl>{measured.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl> : <p>면이나 모서리를 클릭하세요. 하나 더 클릭하면 둘 사이의 거리와 각도를 잽니다.</p>}</section>}
@@ -576,20 +678,23 @@ export function App() {
       {note && <div className={graded ? 'note up' : 'note'} role="status">{note}<button className="link" onClick={() => { setNote(''); setWarn([]) }}>닫기</button></div>}
       {graded && <div key={shown.current} data-n={shown.current} className={`result ${graded.result.pass ? 'pass' : 'fail'}`} role="status" data-testid="result">
         <b>{graded.from === 'step' ? (graded.result.pass ? '올린 STEP 파일이 정답과 같습니다' : '올린 STEP 파일이 정답과 다릅니다') : graded.result.pass ? '통과했습니다' : '아직 다릅니다'}</b>
-        {graded.result.pass ? <p>크기, 부피, 겉넓이, 위치가 모두 맞습니다.{graded.from === 'app' && guide && steps.length > 0 && ' 다음에는 단계 안내를 끄고 해 보세요.'}{graded.from === 'app' && loose.length > 0 && ` 다만 ${loose.join(', ')}에 확정하지 않은 치수가 있습니다. 실무에서는 모두 검은색으로 만들고 끝냅니다.`}</p> : gradeLines(graded.result).map((l) => <p key={l}>{l}</p>)}
-        <div>{graded.result.pass && graded.from === 'app' && nextTask && <button className="primary" onClick={() => switchTask(nextTask.id)}>다음 과제</button>}<button className="link" onClick={() => setGraded(null)}>닫기</button></div></div>}
+        {graded.result.pass ? <p>크기, 부피, 겉넓이, 위치가 모두 맞습니다.{graded.from === 'app' && guideOn && steps.length > 0 && ' 다음에는 단계 안내를 끄고 해 보세요.'}{graded.from === 'app' && loose.length > 0 && ` 다만 ${loose.join(', ')}에 확정하지 않은 치수가 있습니다. 실무에서는 모두 검은색으로 만들고 끝냅니다.`}</p> : <>{gradeLines(graded.result).map((l) => <p key={l}>{l}</p>)}{graded.from === 'app' && loose.length > 0 && <p>{loose.join(', ')}에 확정하지 않은 치수(보라색)가 있습니다. 구속을 걸 때 조금 밀렸을 수 있으니 도면 숫자와 맞는지 보세요.</p>}</>}
+        <div>{graded.result.pass && graded.from === 'app' && (quest ? <button className="primary" data-testid="go-on" onClick={goOn}>{testing ? '계속하기' : '다음 과제'}</button> : nextTask && <button className="primary" onClick={() => switchTask(nextTask.id)}>다음 과제</button>)}<button className="link" onClick={() => setGraded(null)}>닫기</button></div></div>}
     </main>
 
-    <aside className="right"><h2>과제</h2>
+    <aside className="right">
+      {quest ? <Quest st={coach} run={quest} busy={asking2} on={coachOn} err={askErr} onAsk={question} onGiveUp={giveUp} onGo={goOn} onNotes={() => setOver({ k: 'notes' })} />
+        : <div className="quest"><button className="primary quest-off" data-testid="coach-go" onClick={coach.run && !coach.run.passed ? resume : goOn}>{coach.run && !coach.run.passed ? '하던 퀘스트로 돌아가기' : coach.lv ? `레벨 ${coach.lv} 이어서 하기` : '코치와 시작하기'}</button><button className="link" onClick={() => setOver({ k: 'intro' })}>사용 방법과 시작 레벨 고르기</button></div>}
+      <h2>과제</h2>
       {picker}
       {task ? <>
-        <p className="goal">{task.goal}</p>
+        <p className="goal">{testing ? '이 부품을 만들어 보세요. 순서는 마음대로입니다.' : task.goal}</p>
         {task.level === '실전' ? <button className="target plan" aria-label="도면 크게 보기" title="누르면 크게 보입니다" onClick={openSheet}>{plan?.id === task.id && <><Pictorial v={plan.v} /><span>도면 열기</span></>}</button> : <div className="target">{target && <Viewer mini mesh={target} fitKey={task.id} />}</div>}
         <ul className="dims">{task.dims.map((d) => <li key={d}>{d}</li>)}</ul>
-        {steps.length > 0 && <label className="check"><input type="checkbox" checked={guide} onChange={(e) => { setGuide(e.target.checked); save('dd.guide', e.target.checked); record('guide', e.target.checked) }} />단계 안내 보기</label>}
-        {guide && steps.length > 0 && <ol className="steps">{steps.map((s, i) => <li key={i} className={i < now ? 'done' : i === now ? 'now' : ''}>{i === now ? <>{s.text}<small>Inventor: {s.inventor}</small></> : s.inventor}</li>)}</ol>}
+        {steps.length > 0 && !testing && <label className="check"><input type="checkbox" checked={guideOn} onChange={(e) => { const on = e.target.checked; record('guide', on); if (quest) { if (on) helped({ guide: true }); else setCoach((c) => (c.run ? { ...c, run: { ...c.run, guide: false } } : c)); return } setGuide(on); save('dd.guide', on) }} />단계 안내 보기{quest && !quest.passed && <small>(도움으로 셉니다)</small>}</label>}
+        {guideOn && steps.length > 0 && <ol className="steps">{steps.map((s, i) => <li key={i} className={i < now ? 'done' : i === now ? 'now' : ''}>{i === now ? <>{s.text}<small>Inventor: {s.inventor}</small></> : s.inventor}</li>)}</ol>}
         {hints > 0 && <ul className="hints">{task.hints.slice(0, hints).map((h) => <li key={h}>{h}</li>)}</ul>}
-        {hints < task.hints.length && <button className="link" onClick={() => { setHints(hints + 1); record('hint', hints + 1) }}>힌트 보기 ({hints}/{task.hints.length})</button>}
+        {hints < task.hints.length && !testing && <button className="link" onClick={() => { setHints(hints + 1); record('hint', hints + 1); helped() }}>힌트 보기 ({hints}/{task.hints.length})</button>}
       </> : <p className="goal">과제 없이 마음대로 만들어 보세요. 만든 부품은 STEP으로 저장해 Inventor에서 열 수 있습니다.</p>}
     </aside>
 
@@ -597,5 +702,5 @@ export function App() {
     {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
     {dialog === 'params' && <Params doc={doc} bad={built.errors.filter((e) => e.code === 'EXPR_BAD').map((e) => e.featureId)} onDoc={(d, k) => commit(d, k && `param${k}`)} onClose={() => setDialog(null)} />}
     {dialog === 'help' && <Help onClose={() => setDialog(null)} />}
-  </div>
+  </div></>
 }

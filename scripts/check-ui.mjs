@@ -8,7 +8,7 @@ let bad = 0
 const pages = {}
 async function run(part) {
 const p = pages[part] = await b.newPage({ viewport: { width: 1440, height: 860 }, acceptDownloads: true })
-p.setDefaultTimeout(5000); await p.addInitScript(() => { const o = Element.prototype.setAttribute; Element.prototype.setAttribute = function (k, v) { if (k === 'd' && String(v).includes('NaN')) console.error('NaN 경로: ' + this.getAttribute('class') + ' ' + document.querySelector('.sketcher')?.getAttribute('class')); return o.call(this, k, v) } }); const errs = []; p.on('pageerror', (e) => errs.push(String(e))); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()))
+p.setDefaultTimeout(5000); await p.addInitScript(() => { if (!localStorage.getItem('dd.coach')) localStorage.setItem('dd.coach', '{"seen":true}') }); await p.addInitScript(() => { const o = Element.prototype.setAttribute; Element.prototype.setAttribute = function (k, v) { if (k === 'd' && String(v).includes('NaN')) console.error('NaN 경로: ' + this.getAttribute('class') + ' ' + document.querySelector('.sketcher')?.getAttribute('class')); return o.call(this, k, v) } }); const errs = []; p.on('pageerror', (e) => errs.push(String(e))); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()))
 const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? '  ok ' : 'FAIL ', n, x) }
 const T = (id) => p.getByTestId(id), shot = (n) => p.screenshot({ path: `${out}/${n}.png` })
 const settle = async () => { await p.waitForTimeout(120); await p.locator('.busy').waitFor({ state: 'detached' }) }
@@ -200,7 +200,7 @@ if (STATES[part]) {
   let pressed = 0
   await p.evaluate(() => localStorage.setItem('dd.more', 'true')); await p.reload(); await T('sketch').waitFor({ timeout: 15000 }); let events = 0
   p.on('download', () => events++); p.on('filechooser', () => events++)
-  const sig = () => p.evaluate(() => document.querySelector('.app').outerHTML.replace(/ (style|title|data-under)="[^"]*"/g, ''))
+  const sig = () => p.evaluate(() => document.getElementById('root').outerHTML.replace(/ (style|title|data-under)="[^"]*"/g, ''))
   // 스케치나 도면에 덮여 사람 눈에 안 보이는 방향 상자는 셈에서 뺍니다
   const cover = () => p.evaluate(() => { const on = !!document.querySelector('.sketcher,.sheet'); document.querySelectorAll('.viewer button').forEach((b) => b.toggleAttribute('data-under', on)) })
   const LIST = 'button:not([data-under]):visible:enabled:not([aria-current="true"]):not([aria-checked="true"]):not(.tool.active:not([data-testid=drawing]):not([data-testid=ghost]):not([data-testid=sketch]):not([data-testid=marks]):not([data-testid=dofs]))'
@@ -221,6 +221,7 @@ if (STATES[part]) {
       let changed = false
       for (let k = 0; k < 12 && hit && !changed; k++) { await p.waitForTimeout(k ? 80 : 20); changed = events > e0 || (await sig()) !== before || (pic && k > 0 && !pic.equals(await p.locator('main').screenshot())) }
       if (!changed) dead.push(names[i] + (hit ? '' : '(가려짐)'))
+      if (await p.locator('.intro').count()) await p.getByRole('button', { name: '건너뛰기' }).click() // 코치의 첫 화면을 여는 단추였으면 닫고 이어 갑니다
       const calm = await p.locator('.busy').waitFor({ state: 'detached', timeout: 6000 }).then(() => true, () => false)
       if (!calm) dead.push(names[i] + '(계산이 안 끝남)')
       if (!(await p.locator('.app').count())) { dead.push(names[i] + '(화면이 죽음)'); await p.reload(); await T('sketch').waitFor({ timeout: 15000 }) }
@@ -244,7 +245,7 @@ await p.waitForTimeout(120); await p.locator('.busy').waitFor({ state: 'detached
 }
 if (part === 11) {
 await open('block', answer('block')); await top(); await p.waitForTimeout(150); await T('hole').click(); await settle(); ok('면을 찍고 구멍', (await p.locator('.tree').innerText()).includes('구멍') && !(await p.locator('.tree .bad').count())); await shot('41-hole')
-await p.getByText('내 부품에 보관').click(); ok('내 부품에 보관', (await p.locator('.note').innerText()).includes('22. 내 부품 조립'))
+await p.getByText('내 부품에 보관').click(); ok('내 부품에 보관', (await p.locator('.note').innerText()).includes('내 부품 조립'))
 await open('block', answer('block')); await top(); await p.waitForTimeout(150); await T('shell').click(); await settle(); ok('윗면을 연 쉘', !(await p.locator('.tree .bad').count())); await p.getByLabel('보기 방향').selectOption('입체'); await shot('42-shell')
 await p.locator('.task').selectOption('asm-free'); await p.waitForFunction(() => window.__asm); await shot('43-free-empty')
 for (const id of ['clash', 'asmstep']) { await T(id).click(); ok(`부품 없이 ${id}: 안내`, (await p.locator('.note').innerText()).length > 5) }
@@ -286,7 +287,7 @@ for (const t of TASKS.filter((t) => !t.draw)) { await task(t.id); await T('drawi
 ok('나머지 과제의 도면도 종이 안에 있음', true)
 // 과제 모음과 과정 재생
 await p.getByRole('button', { name: '과제 모음 보기' }).click(); ok('과제 모음에 모든 과제와 그림', (await p.locator('.gallery .card').count()) === TASKS.length + 3 && (await p.locator('.gallery .card svg path').count()) >= TASKS.length); ok('합격한 과제에 완료 표시', (await p.locator('.card', { hasText: '축이음 플랜지' }).innerText()).includes('완료')); await shot('87-gallery')
-await p.keyboard.press('Escape'); ok('Esc로 과제 모음 닫힘', !(await p.locator('.gallery').count())); await p.getByRole('button', { name: '과제 모음 보기' }).click(); await p.locator('.card', { hasText: '핀' }).first().click(); await p.waitForFunction(() => window.__asm); ok('과제 모음에서 조립 과제로', true)
+await p.keyboard.press('Escape'); ok('Esc로 과제 모음 닫힘', !(await p.locator('.gallery').count())); await p.getByRole('button', { name: '과제 모음 보기' }).click(); await p.locator('.card', { hasText: '핀 꽂기' }).first().click(); await p.waitForFunction(() => window.__asm); ok('과제 모음에서 조립 과제로', true)
 await p.getByRole('button', { name: '과제 모음 보기' }).click(); await p.locator('.card', { hasText: '축이음 플랜지' }).click(); await T('sketch').waitFor(); await settle(); const before = await p.evaluate(() => localStorage.getItem('dd.doc.coupling'))
 await p.getByRole('button', { name: '만든 과정 재생' }).click(); const seen = []; for (let i = 1; i <= 3; i++) { await p.locator('.replay b', { hasText: `${i} / 3` }).waitFor(); seen.push(await p.locator('.replay span').innerText()); if (i === 1) await shot('88-replay') } ok('과정 재생: 회전, 잘라내기, 패턴 순서', seen.join() === '회전1,잘라내기1,원형패턴1', seen.join()); await p.locator('.replay').waitFor({ state: 'detached' }); ok('재생이 끝나면 원래 화면이고 작업은 그대로', before === await p.evaluate(() => localStorage.getItem('dd.doc.coupling')) && (await grade()).includes('통과'))
 await p.getByRole('button', { name: '만든 과정 재생' }).click(); await p.locator('.replay button').click(); await p.waitForTimeout(1300); ok('재생 도중 그만 보기', !(await p.locator('.replay').count()))
@@ -306,8 +307,8 @@ await sheet('stand', ['Ø44', 'Ø26', '4×Ø10', '100', '60', '12', '76', '36', 
 await start(); await fine(); await T('rect').click(); await click(-50, -30); await click(50, 30); await T('circle').click(); for (const [x, y] of [[-38, -18], [38, -18], [-38, 18], [38, 18]]) { await click(x, y); await type(10) }
 await T('finish').click(); await T('extrude').click(); await num('거리', 12); await settle()
 const both = async (d) => { await T('extrude').click(); await num('거리', d); await p.locator('.props').getByRole('radio', { name: '양쪽으로 반씩' }).click(); await settle() }
-await start('XZ'); await T('circle').click(); await click(0, 55); await type(44); await T('line').click(); for (const q of [[-21.5, 60], [-35, 12], [35, 12], [21.5, 60]]) await click(...q); await p.keyboard.press('Escape')
-await T('k:fix').click(); await click(20, 12); await T('k:tan').click(); for (const x of [-1, 1]) { await click(28 * x, 37); await click(0, 33) } await shot('84-wall'); await T('finish').click(); await both(12)
+await start('XZ'); await T('circle').click(); await click(0, 55); await type(44); await T('line').click(); for (const q of [[-21.5, 60], [-35, 12], [35, 12], [21.5, 60]]) await click(...q); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape')
+await click(0, 33); await num('중심 Y', 55); await p.keyboard.press('Enter'); await p.keyboard.press('Escape'); await T('k:fix').click(); await click(20, 12); await T('k:tan').click(); for (const x of [-1, 1]) { await click(28 * x, 37); await click(0, 33) } await shot('84-wall'); await T('finish').click(); await both(12)
 await start('XZ'); await T('circle').click(); await click(0, 55); await type(44); await T('finish').click(); await both(50)
 await start('XZ'); await T('circle').click(); await click(0, 55); await type(26); await T('finish').click(); await T('cut').click(); await settle(); await shot('85-cut'); r = await grade(); ok('축 지지대 합격', r.includes('통과'), r.replace(/\n/g, ' | ')); await shot('86-stand')
 }
@@ -329,7 +330,7 @@ await click(10, 50); await p.mouse.move(...await at(40, 47)); const drafts = awa
 }
 if (part === 16) {
 { // 엔진 메모리가 많이 쌓이면 쉬는 틈에 새로 켭니다
-  const q = await b.newPage(); await q.addInitScript(() => { const W = Worker; window.__w = 0; window.__heap = 0; window.Worker = class extends W { constructor(...a) { super(...a); window.__w++; this.addEventListener('message', (e) => { if (!e.data.heap) return; window.__heap = e.data.heap; if (window.__big) Object.defineProperty(e, 'data', { value: { ...e.data, heap: 9e9 } }) }) } } })
+  const q = await b.newPage(); await q.addInitScript(() => { if (!localStorage.getItem('dd.coach')) localStorage.setItem('dd.coach', '{"seen":true}') }); await q.addInitScript(() => { const W = Worker; window.__w = 0; window.__heap = 0; window.Worker = class extends W { constructor(...a) { super(...a); window.__w++; this.addEventListener('message', (e) => { if (!e.data.heap) return; window.__heap = e.data.heap; if (window.__big) Object.defineProperty(e, 'data', { value: { ...e.data, heap: 9e9 } }) }) } } })
   await q.goto(process.argv[3] || 'http://localhost:5180/', { timeout: 40000 }); await q.waitForFunction(() => window.__heap > 0, null, { timeout: 15000 }); await q.waitForTimeout(1500); const w0 = await q.evaluate(() => window.__w)
   await q.evaluate(async () => { window.__big = true; await window.__cad.ready(); window.__big = false }); await q.waitForFunction((n) => window.__w > n, w0, { timeout: 8000 }); ok('엔진 메모리가 차면 새로 켜고 계속 동작', w0 === 1 && (await q.evaluate(() => window.__cad.ready())) === true)
   await q.evaluate(() => { localStorage.setItem('dd.doc.plate', JSON.stringify([{ id: 'a', type: 'sketch', name: '바닥', plane: 'XY', offset: 0, dir: 1, entities: [{ id: 'r', kind: 'rect', x: 0, y: 0, w: 80, h: 50 }, { id: 'c', kind: 'circle', cx: 40, cy: 25, d: 16 }] }, { id: 'b', type: 'extrude', name: '돌출1', sketchId: 'a', op: 'add', distance: 10, through: false, flip: false }])) })
