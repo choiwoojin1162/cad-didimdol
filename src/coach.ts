@@ -59,14 +59,17 @@ export function story(doc: Doc): Step[] {
 }
 
 // ---------- 묻고 답하기 ----------
+/** 공개 주소에서는 우리 서버에, start.bat으로 연 화면에서는 이 PC에 묻습니다 */
+export const PUBLIC = typeof location !== 'undefined' && location.hostname.endsWith('.github.io')
+const AT = PUBLIC ? 'https://cad.destiny-tarot.duckdns.org/coach' : './api/coach'
 const post = async (kind: string, data: unknown): Promise<any> => {
-  const r = await fetch('./api/coach', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, data }) })
+  const r = await fetch(AT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, data }) })
   const v = await r.json().catch(() => null)
   if (!r.ok || !v) throw new Error(v?.error ?? '코치가 답하지 못했습니다')
   return v
 }
-/** 코치가 켜져 있는지. 공개된 주소에는 서버가 없으므로 꺼짐으로 나옵니다. */
-export const ping = async () => { try { const r = await fetch('./api/coach'); return r.ok && (await r.json()).on === true } catch { return false } }
+/** 코치가 켜져 있는지. 하루 비용을 다 썼거나 서버가 쉬면 꺼짐으로 나옵니다. */
+export const ping = async () => { try { const r = await fetch(AT); return r.ok && (await r.json()).on === true } catch { return false } }
 const str = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().replace(/\s*—\s*/g, ', ').slice(0, n) : '')
 
 export const BUTTONS: Record<string, string> = { sketch: '2D 스케치', rect: '직사각형', circle: '원', line: '선', poly: '폴리곤', slot: '슬롯', dim: '치수', project: '형상 투영', trim: '자르기', finish: '스케치 마무리', extrude: '돌출', cut: '잘라내기', revolve: '회전', sweep: '스윕', loft: '로프트', hole: '구멍', fillet: '모깎기', chamfer: '모따기', shell: '쉘', plane: '작업평면', rectPattern: '직사각형 패턴', circPattern: '원형 패턴', mirror: '미러', measure: '측정', section: '단면 보기', drawing: '도면', submit: '채점' }
@@ -75,7 +78,7 @@ export type Answer = { cause: string; next: string; button: string }
 export async function ask(q: string, c: { task: Task; doc: Doc; built: BuildResult; sketch: SketchFeature | null; graded: GradeResult | null; recent: string[]; chat: Run['chat'] }): Promise<Answer> {
   const s = c.sketch && info(c.sketch.geo), show = Object.entries(BUTTONS).filter(([k]) => !c.sketch || FOR_SKETCH.includes(k))
   const v = await post('ask', { 질문: q.slice(0, 500), 앞서_나눈_말: c.chat.slice(-3), 과제: { 이름: bare(c.task.title), 할_일: c.task.goal, 치수: c.task.dims },
-    지금_작업: story(c.doc).map((x) => `${x.name}: ${x.say}`), 부품_크기: c.built.metrics?.size.map(r1) ?? '아직 입체가 없음',
+    지금_작업: active(normalize(c.doc)).filter((f) => f.type !== 'param' && f.type !== 'material').map((f, _, l) => `${f.name}: ${describe(f, l)}`), 부품_크기: c.built.metrics?.size.map(r1) ?? '아직 입체가 없음',
     오류: c.built.errors.map((e) => `${c.doc.find((f) => f.id === e.featureId)?.name ?? ''}: ${ERRORS[e.code]}`),
     열린_스케치: s ? { 평면: c.sketch!.plane, 도형: s.items.map((i) => ({ 종류: SHAPE[i.kind], 닫힘: i.closed, 값: i.fields.slice(0, 12).map((f) => `${f.label} ${r1(f.value)}${f.state === 'fixed' ? '' : ' (미정)'}`) })), 아직_정해지지_않은_치수: s.state.dof } : '없음 (3D 화면)',
     최근_채점: c.graded ? (c.graded.pass ? '통과' : gradeLines(c.graded)) : '아직 안 함', 최근_조작: c.recent, 단추_목록: Object.fromEntries(show) })

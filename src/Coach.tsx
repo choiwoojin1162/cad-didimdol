@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cad } from './cad.ts'
-import { bare, bestOf, story, taskOf, type Note, type Placing, type Review, type Run, type State, type Step } from './coach.ts'
+import { bare, bestOf, PUBLIC, story, taskOf, type Note, type Placing, type Review, type Run, type State, type Step } from './coach.ts'
 import { cost, isFast, LEVELS } from './level.ts'
 import { clock, PARTS, speed, tally, total, type Core, type Item, type Journal, type Section, type Tally, type Try } from './journal.ts'
 import { margin } from './level.ts'
@@ -113,7 +113,7 @@ export function Quest({ st, run, busy, on, err, onAsk, onGiveUp, onNotes, onGo }
     {!test && <Rail lv={lv.lv} />}{!test && st.tip && <p className="trick"><b>지난번 조언</b>{st.tip}</p>}
     <p className="sub">{run.passed ? '이 과제는 통과했습니다.' : run.asked ? `도움 ${run.asked}번. 통과하면 비슷한 과제를 한 번 더 합니다.` : test ? '혼자서 만들 수 있는 만큼 해 보세요.' : '혼자서 빠르게 만들면 다음 레벨로 갑니다.'}</p>
     <div className="chat" aria-live="polite">{run.chat.map((c, i) => <div key={i}><p className="me">{c.q}</p><p className="ai">{c.cause}{c.next && <b>{c.next}</b>}</p></div>)}{busy && <p className="ai thinking">지금 만든 모양을 살펴보는 중입니다</p>}{err && <p className="warn">{err}</p>}<div ref={end} /></div>
-    {on === false ? <p className="sub">AI 코치가 꺼져 있습니다. 이 PC에서 start.bat으로 열면 켜집니다.</p> : <form onSubmit={(e) => { e.preventDefault(); send() }}><textarea aria-label="AI 코치에게 질문" rows={2} maxLength={500} placeholder="막힌 곳을 적어 보세요" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} /><button className="primary" disabled={busy || !q.trim()}>질문하기</button></form>}
+    {on === false ? <p className="sub">{PUBLIC ? 'AI 코치가 잠시 쉬고 있습니다. 채점과 단계 비교는 그대로 됩니다.' : 'AI 코치가 꺼져 있습니다. 이 PC에서 start.bat으로 열면 켜집니다.'}</p> : <form onSubmit={(e) => { e.preventDefault(); send() }}><textarea aria-label="AI 코치에게 질문" rows={2} maxLength={500} placeholder="막힌 곳을 적어 보세요" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} /><button className="primary" disabled={busy || !q.trim()}>질문하기</button><small className="sub">질문과 작업 기록을 AI(Claude)에 보내 답을 만듭니다. 이름 같은 개인정보는 적지 마세요.</small></form>}
     {run.passed && <button className="primary wide" onClick={onGo}>{test && !st.lv ? '계속하기' : '다음 과제로'}</button>}
     {test && !run.passed && <button className="wide" onClick={onGiveUp}>못 하겠어요. 쉬운 것으로 바꾸기</button>}
   </section>

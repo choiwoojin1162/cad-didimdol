@@ -21,7 +21,9 @@ CAD를 처음 배우는 사람이 Inventor로 넘어가기 전에 "스케치 →
 ## AI 코치
 
 다 만들면 만든 순서를 카드로 돌아보고 더 빠른 방법을 보여 줍니다. 혼자서 빠르게 만들면 다음 레벨로, 느렸거나 물어봤으면 비슷한 과제를 한 번 더 합니다.
-AI의 말은 `start.bat`으로 연 PC에 [Claude Code](https://claude.com/claude-code)가 로그인되어 있을 때만 나옵니다. 공개 주소에서는 카드와 레벨만 동작합니다.
+공개 주소에서는 `server/public.mjs`가 Claude API로 답합니다. 하루와 한 달 비용 한도를 넘으면 AI만 쉬고 채점, 레벨, 단계 비교는 그대로 됩니다. 질문과 작업 내용은 서버에 기록하지 않습니다.
+`start.bat`으로 연 PC에서는 로그인된 [Claude Code](https://claude.com/claude-code)를 부릅니다.
+서버에 올리기: `server/` 파일을 `~/cad-coach/app`에 복사하고 `bash setup.sh <주소>` (키는 서버의 `/etc/cad-coach.env`에만 둡니다)
 
 - 과정 기록과 점수(빠르기 60 + AI가 보는 과정 40): `src/journal.ts` / 미리 만든 빠른 풀이: `src/tasks*.ts`의 `fast`
 - 규칙: `src/level.ts` / AI와 주고받는 자료: `src/coach.ts` / 화면: `src/Coach.tsx` / AI 연결: `server/coach.mjs`

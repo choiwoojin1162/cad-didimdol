@@ -395,7 +395,7 @@ export function App() {
       setCoach((c) => noted(c.run ? { ...c, run: { ...c.run, chat: [...c.run.chat, { q, cause: a.cause, next: a.next }].slice(-20) } } : c, ['실행', 'AI', `질문 "${q.slice(0, 60)}"에 답함: ${a.next || a.cause}`]))
       if (['sweep', 'loft', 'hole', 'fillet', 'chamfer', 'shell', 'plane', 'rectPattern', 'circPattern', 'mirror', 'project', 'trim'].includes(a.button)) setMore(true)
       setPoint(a.button)
-    } catch (e) { if (my === turn.current) setAskErr(e instanceof Error ? `${e.message}. 다시 물어봐 주세요.` : '코치가 답하지 못했습니다.') } finally { if (my === turn.current) setAsking2(false) }
+    } catch (e) { if (my === turn.current) setAskErr(e instanceof Error ? (/[.]$/.test(e.message) ? e.message : `${e.message}. 다시 물어봐 주세요.`) : '코치가 답하지 못했습니다.') } finally { if (my === turn.current) setAsking2(false) }
   }
   useEffect(() => setPoint(''), [doc, sketchId])
   const finishGrade = (from: 'app' | 'step', result: GradeResult) => {
