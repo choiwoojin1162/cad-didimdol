@@ -5,13 +5,13 @@ import { active, needs, normalize } from './doc.ts'
 import { FRAMES } from './frames.ts'
 import { ERRORS, gradeLines } from './messages.ts'
 import { info } from './sketch/edit.ts'
-import { cost, isFast, LEVELS, margin, rows, type Placed } from './level.ts'
+import { cost, isFast, levelOf, LEVELS, margin, PASS, rows, TOP, type Placed } from './level.ts'
 import type { GradeResult } from './types.ts'
-import { lines, PARTS, tally, type Journal, type Marks, type Section } from './journal.ts'
+import { lines, PARTS, passes, tally, type Journal, type Marks, type Section, type Try } from './journal.ts'
 
 export type Stage = '목표' | '계획' | '실행' | '점검' | '개선'
 export type Note = { t: string; stage: Stage; by: 'AI' | '코드' | '학생'; text: string }
-export type Run = { task: string; kind: 'test' | 'learn'; asked: number; guide: boolean; fails: number; chat: { q: string; cause: string; next: string }[]; passed?: boolean; /** 다른 과제를 보러 나가 있으면 false */ on: boolean }
+export type Run = { task: string; kind: 'test' | 'learn'; asked: number; guide: boolean; fails: number; chat: { q: string; cause: string; next: string }[]; passed?: boolean; /** 통과한 시각. 레벨을 정하고 나면 빈 글자 */ wait?: string; /** 다른 과제를 보러 나가 있으면 false */ on: boolean }
 export type State = { seen: boolean; lv: number; test: Placed[]; run: Run | null; tried: string[]; tip: string; goal: string; notes: Note[]; graduated?: boolean }
 export const FRESH: State = { seen: false, lv: 0, test: [], run: null, tried: [], tip: '', goal: '', notes: [] }
 /** 저장된 값이 깨져 있어도 앱이 열리게 합니다 */
@@ -19,6 +19,19 @@ export function revive(v: any): State {
   const o = v && typeof v === 'object' && !Array.isArray(v) ? v : {}, arr = (x: unknown) => (Array.isArray(x) ? x.filter((q) => q != null) : []), s = (x: unknown) => (typeof x === 'string' ? x : '')
   const r = o.run && TASKS.some((t) => t.id === o.run.task) ? { ...o.run, asked: Number(o.run.asked) || 0, fails: Number(o.run.fails) || 0, chat: arr(o.run.chat), on: !!o.run.on, guide: !!o.run.guide, kind: o.run.kind === 'test' ? 'test' : 'learn' } as Run : null
   return { seen: !!o.seen, lv: Number.isInteger(o.lv) && o.lv >= 0 && o.lv <= 15 ? o.lv : 0, test: arr(o.test).filter((q: any) => q.lv >= 1 && ['fast', 'slow', 'fail'].includes(q.how)), run: r, tried: arr(o.tried), tip: s(o.tip), goal: s(o.goal), notes: arr(o.notes).filter((n: any) => typeof n.text === 'string').slice(-200), graduated: !!o.graduated }
+}
+export const noted = (c: State, ...n: [Stage, Note['by'], string][]): State => ({ ...c, notes: [...c.notes, ...n.map(([stage, by, text]) => ({ t: new Date().toISOString(), stage, by, text }))].slice(-200) })
+/** 점수가 나온 과제의 레벨을 한 번만 정합니다. 그사이 다른 과제를 시작했으면 아무것도 바꾸지 않습니다. */
+export function settle(c: State, at: string, lv: number, up: boolean): State {
+  if (!at || c.run?.wait !== at) return c
+  const to = up ? Math.min(TOP, Math.max(c.lv, lv + 1)) : c.lv, run = { ...c.run, wait: '' }
+  return noted({ ...c, run, lv: to, tried: to > c.lv ? [] : c.tried, graduated: c.graduated || (up && lv === TOP) }, ['계획', '코드', !up ? `${PASS}점이 안 되어 비슷한 과제를 한 번 더` : lv === TOP ? '졸업' : to > c.lv ? `레벨업: 레벨 ${to} 시작` : `${PASS}점을 넘음. 레벨 ${to} 계속`])
+}
+/** 점수를 기다리다 창을 닫았거나 예전 규칙으로 못 올라간 과제를, 다시 열 때 남은 점수로 정합니다 */
+export function late(c: State, tries: Try[]): State {
+  const r = c.run, l = r && levelOf(r.task); if (!r || !l || r.kind !== 'learn' || !r.passed || r.wait === '' || (!r.wait && l.lv !== c.lv)) return c
+  const t = tries.findLast((q) => q.task === r.task && (!r.wait || q.t === r.wait)); if (!t) return c
+  return settle({ ...c, run: { ...r, wait: t.t } }, t.t, l.lv, passes(Number(t.speed) || 0, t.marks))
 }
 export const bare = (t: string) => t.replace(/^\d+\. /, '')
 /** 레벨표의 자리로 부르는 이름: 5-2. 원형 플랜지 */
@@ -63,7 +76,7 @@ export function story(doc: Doc): Step[] {
 export const PUBLIC = typeof location !== 'undefined' && location.hostname.endsWith('.github.io')
 const AT = PUBLIC ? 'https://cad.destiny-tarot.duckdns.org/coach' : './api/coach'
 const post = async (kind: string, data: unknown): Promise<any> => {
-  const r = await fetch(AT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, data }) })
+  const r = await fetch(AT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, data }), signal: AbortSignal.timeout(100_000) }).catch(() => { throw new Error('코치가 답하지 못했습니다') })
   const v = await r.json().catch(() => null)
   if (!r.ok || !v) throw new Error(v?.error ?? '코치가 답하지 못했습니다')
   return v
@@ -87,7 +100,7 @@ export async function ask(q: string, c: { task: Task; doc: Doc; built: BuildResu
   return a
 }
 export type Review = { by: 'AI' | '코드'; summary: string; mine: Record<string, { ok: boolean; say: string }>; marks?: Marks; moments: { no: number; say: string }[]; tip: string; kept: 'yes' | 'no' | 'none'; weak: string; next: string; nextWhy: string }
-export type ReviewIn = { task: Task; lv: number; doc: Doc; asked: number; up: boolean; tip: string; pool: string[]; journal: Journal; secs: Section[] }
+export type ReviewIn = { task: Task; lv: number; doc: Doc; asked: number; tip: string; pool: string[]; journal: Journal; secs: Section[] }
 /** AI 없이도 보여 줄 수 있는 말: 숫자와 레벨의 요령만으로 만듭니다 */
 export function plain(c: ReviewIn): Review {
   const mine = cost(c.doc), best = cost(bestOf(c.task)), fast = isFast(mine, best), l = LEVELS[c.lv - 1]
@@ -96,7 +109,7 @@ export function plain(c: ReviewIn): Review {
 export async function review(c: ReviewIn): Promise<Review> {
   const me = story(c.doc), base = plain(c), mine = cost(c.doc), best = cost(bestOf(c.task)), card = (x: Step) => ({ id: x.id, 이름: x.name, 한_일: x.say, 손_작업: x.cost })
   const v = await post('review', { 과제: { 이름: bare(c.task.title), 치수: c.task.dims }, 레벨: c.lv, 이_레벨의_요령: LEVELS[c.lv - 1].trick, 학생이_만든_순서: me.map(card), 빠른_방법: story(bestOf(c.task)).map(card),
-    손_작업_합계: { 학생: mine, 빠른_방법: best, 거의_같다고_보는_폭: margin(best) }, 판정: isFast(mine, best) ? '빠름' : '더 빠른 방법이 있음', 도움을_받은_횟수: c.asked, 다음: c.up ? '다음 레벨로 올라감' : '같은 레벨의 비슷한 과제를 한 번 더',
+    손_작업_합계: { 학생: mine, 빠른_방법: best, 거의_같다고_보는_폭: margin(best) }, 판정: isFast(mine, best) ? '빠름' : '더 빠른 방법이 있음', 도움을_받은_횟수: c.asked, 다음: '점수가 나온 뒤에 앱이 정함',
     구간_비교: !c.secs.length ? '이번에는 계산하지 못함' : c.secs.map((s, i) => ({ 구간: i + 1, 학생: s.mine.map((x) => x.text + (x.n ? ` (나중에 ${x.n}번 고침)` : '')), 빠른_방법: s.best.map((x) => x.text), 손_작업: { 학생: s.a, 빠른_방법: s.b } })),
     과정_기록: lines(c.journal), 과정_요약: tally(c.journal),
     지난번_조언: c.tip || '없음', 다음_과제_후보: c.pool.map((id) => ({ id, 이름: bare(taskOf(id).title), 요령: taskOf(id).concept })) })

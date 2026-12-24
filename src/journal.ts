@@ -2,6 +2,7 @@
 // 완성된 모형에는 남지 않는 시행착오를 AI 코치가 읽을 수 있게 하는 자료입니다.
 import type { Doc, Feature } from './types.ts'
 import { describe, story } from './coach.ts'
+import { PASS } from './level.ts'
 import type { Print } from './kernel.ts'
 
 export type Kind = '만듦' | '고침' | '지움' | '되돌림' | '오류' | '막힘' | '채점' | '도움'
@@ -78,5 +79,7 @@ export const speed = (mine: number, best: number, slack: number) => Math.round(6
 export const PARTS = { order: { name: '순서 세우기', max: 15 }, fix: { name: '실수 고치기', max: 15 }, care: { name: '치수 챙기기', max: 10 } } as const
 export type Marks = Record<keyof typeof PARTS, number>
 export const total = (sp: number, m?: Marks) => (m ? sp + m.order + m.fix + m.care : null)
+/** 다음 레벨로 갈 점수인지. AI 점수가 없으면 빠르기 60점 만점의 같은 비율(51점)로 봅니다. */
+export const passes = (sp: number, m?: Marks) => (total(sp, m) ?? (sp / 60) * 100) >= PASS
 /** 끝낸 시도 하나의 기록 */
 export type Try = { t: string; task: string; lv: number; kind: 'test' | 'learn'; mine: number; best: number; speed: number; marks?: Marks; tally: Tally; /** 정리한 작업 순서 */ steps: Core[]; /** AI가 짚은 순간 */ moments: (Item & { say: string })[] }

@@ -62,9 +62,8 @@ export const margin = (best: number) => Math.max(2, Math.round(best * 0.15))
 export const isFast = (mine: number, best: number) => mine <= best + margin(best)
 
 // ---------- 레벨업 ----------
-export type Outcome = { fast: boolean; asked: boolean }
-/** 혼자서 빠르게 만들었을 때만 올라갑니다. 질문했거나 느렸으면 비슷한 과제를 한 번 더 합니다. */
-export const verdict = (o: Outcome): 'up' | 'again' => (o.fast && !o.asked ? 'up' : 'again')
+/** 100점 만점에 이 점수부터 다음 레벨로 갑니다. 점수 계산은 journal.ts에 있습니다. */
+export const PASS = 85
 /** 이 레벨에서 아직 안 한 과제. 다 했으면 방금 것만 빼고 다시 냅니다. */
 export function candidates(lv: number, tried: string[], last?: string): string[] {
   const ids = LEVELS[lv - 1].ids, left = ids.filter((i) => !tried.includes(i))

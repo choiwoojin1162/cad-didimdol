@@ -6,8 +6,9 @@ import opencascade from 'replicad-opencascadejs'
 import { setOC } from 'replicad'
 import * as K from '../src/kernel.ts'
 import { TASKS } from '../src/tasks.ts'
-import { LEVELS, cost, isFast, place, rows, verdict, candidates } from '../src/level.ts'
-import { begin, diff, lines, speed, tally, tidy, total, write } from '../src/journal.ts'
+import { LEVELS, cost, isFast, place, rows, candidates } from '../src/level.ts'
+import { begin, diff, lines, passes, speed, tally, tidy, total, write } from '../src/journal.ts'
+import { late, settle } from '../src/coach.ts'
 setOC(await opencascade({ wasmBinary: readFileSync(createRequire(import.meta.url).resolve('replicad-opencascadejs/wasm')) }))
 let bad = 0
 const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? '  ok ' : 'FAIL ', n, x) }
@@ -32,7 +33,18 @@ if (!file) {
   ok('레벨마다 3개, 모두 있음', LEVELS.every((l, i) => l.lv === i + 1 && l.ids.length === 3 && l.ids.every((i) => TASKS.some((t) => t.id === i))), LEVELS.flatMap((l) => l.ids).filter((i) => !TASKS.some((t) => t.id === i)).join())
   const p = (s) => JSON.stringify(place(s.split(' ').filter(Boolean).map((q) => ({ lv: +q.slice(1), how: { f: 'fast', s: 'slow', x: 'fail' }[q[0]] }))))
   for (const [s, w] of [['', '{"test":3}'], ['x3', '{"test":2}'], ['x3 f2', '{"start":3}'], ['f3', '{"test":6}'], ['f3 x6', '{"test":5}'], ['f3 x6 f5', '{"start":6}'], ['f3 x6 x5', '{"test":4}'], ['f3 x6 x5 f4', '{"start":5}'], ['f3 x6 x5 x4', '{"start":4}'], ['x3 x2 x1', '{"start":1}'], ['s3', '{"start":3}'], ['f3 s6', '{"start":6}'], ['f3 f6 f9 f12', '{"start":13}']]) ok(`레벨 테스트 [${s}]`, p(s) === w, p(s))
-  ok('레벨업 규칙', verdict({ fast: true, asked: false }) === 'up' && verdict({ fast: true, asked: true }) === 'again' && verdict({ fast: false, asked: false }) === 'again')
+  { // 레벨은 85점부터 오릅니다
+    const m = (o, f, c) => ({ order: o, fix: f, care: c }), run = (o = {}) => ({ task: 'ring', kind: 'learn', asked: 1, chat: [], fails: 0, guide: false, on: true, passed: true, wait: 'T', ...o }), st = (o = {}, r = {}) => ({ seen: true, lv: 5, test: [], tried: ['ring'], tip: '', goal: '', notes: [], run: run(r), ...o }), k = (s) => [s.lv, s.tried.length, s.run.wait, !!s.graduated].join()
+    ok('85점부터 통과, 84점은 아님', passes(60, m(10, 10, 5)) && !passes(60, m(10, 10, 4)) && passes(45, m(15, 15, 10)) && !passes(44, m(15, 15, 10)))
+    ok('AI 점수가 없으면 빠르기 51점부터', passes(51) && !passes(50))
+    ok('레벨 정하기: 오름, 그대로, 졸업', [k(settle(st(), 'T', 5, true)), k(settle(st(), 'T', 5, false)), k(settle(st({ lv: 15 }), 'T', 15, true))].join('|') === '6,0,,false|5,1,,false|15,1,,true')
+    ok('쉬운 과제를 다시 해도 레벨은 내려가거나 두 번 오르지 않음', [k(settle(st({ lv: 6 }), 'T', 5, true)), k(settle(st({ lv: 6 }), 'T', 5, false))].join('|') === '6,1,,false|6,1,,false')
+    const a = settle(st(), 'T', 5, true), b = st({}, { wait: '다른 과제' }); ok('한 번만 정하고, 다른 과제에는 손대지 않음', settle(a, 'T', 5, true) === a && settle(b, 'T', 5, true) === b)
+    const t = (speed, marks) => [{ t: 'T', task: 'ring', speed, marks }], old = { wait: undefined }
+    ok('예전 규칙으로 멈춘 98점은 다시 열 때 올라감', k(late(st({}, old), t(60, m(15, 13, 10)))) === '6,0,,false' && k(late(st({}, old), t(40, m(15, 15, 10)))) === '5,1,,false')
+    ok('점수를 못 받고 닫았으면 빠르기로 정함', k(late(st(), t(60))) === '6,0,,false' && k(late(st(), t(40))) === '5,1,,false')
+    const c = [late(st({}, { kind: 'test' }), t(60)), late(st({ lv: 6 }, old), t(60)), late(st({}, { passed: false }), t(60)), late(st(), [])]; ok('레벨 테스트, 이미 오른 과제, 만드는 중에는 그대로', c.map((x) => x.lv).join() === '5,6,5,5')
+  }
   { // 과정 기록
     const sk = (id, d) => ({ id, type: 'sketch', name: id, plane: 'XY', offset: 0, dir: 1, geo: { pts: [{ id: 'c', x: 0, y: 0 }], cur: [{ id: 'k', kind: 'circle', c: 'c', r: d / 2 }], con: [] } }), ex = (h) => ({ id: 'e', type: 'extrude', name: '돌출1', sketchId: 's', op: 'add', distance: h, through: false, flip: false })
     const a = [sk('s', 10)], b = [...a, ex(10)], c = [a[0], ex(20)], k = (x, y, u) => diff(x, y, u).map((i) => i.k).join()

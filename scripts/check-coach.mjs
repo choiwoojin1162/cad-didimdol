@@ -5,17 +5,18 @@ import { mkdirSync } from 'node:fs'
 import { TASKS } from '../src/tasks.ts'
 const out = process.argv[2] ?? 'shots', real = !!process.env.REAL; mkdirSync(out, { recursive: true })
 const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] })
-let bad = 0, mode = 'on'; const asked = []
+let bad = 0, mode = 'on', hold = null, free; const asked = []
 const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? '  ok ' : 'FAIL ', n, x) }
 const p = await b.newPage({ viewport: { width: 1440, height: 860 } }), errs = []
 p.setDefaultTimeout(8000); p.on('pageerror', (e) => errs.push(String(e))); p.on('console', (m) => m.type() === 'error' && !/50[02]|404/.test(m.text()) && errs.push(m.text()))
 const T = (id) => p.getByTestId(id), shot = (n) => p.screenshot({ path: `${out}/${n}.png` }), st = () => p.evaluate(() => JSON.parse(localStorage.getItem('dd.coach'))), btn = (name) => p.getByRole('button', { name })
 if (!real) await p.route('**/api/coach', async (r) => {
   if (r.request().method() === 'GET') return r.fulfill({ json: { on: mode !== 'off' } })
-  const q = r.request().postDataJSON(); asked.push(q); if (mode === 'fail') return r.fulfill({ status: 502, json: { error: '코치가 답하지 못했습니다' } })
-  const d = q.data
-  r.fulfill({ json: q.kind === 'ask' ? { cause: '원인입니다', next: '[돌출]을 누르세요', button: 'extrude' } : q.kind === 'place' ? { good: '잘했습니다', why: '까닭입니다', goal: '목표입니다' }
-    : { summary: '총평입니다', mine: [...d.학생이_만든_순서.map((x, i) => ({ id: x.id, ok: i === 0, say: '한마디' })), { id: '없는작업', ok: false, say: '유령' }], marks: { order: 12, fix: 99, care: 8 }, moments: [{ no: 0, say: '첫 순간' }, { no: 9999, say: '유령 순간' }], tip: '하나만 만들고 복사하세요', kept: 'none', weak: '반복', next: d.다음_과제_후보.at(-1)?.id ?? '없는과제', nextWhy: '복사를 연습하기 좋습니다' } }) })
+  const q = r.request().postDataJSON(); asked.push(q); if (q.kind === 'review' && hold) { await hold; return r.fulfill({ json: answer(q) }).catch(() => {}) } if (mode === 'fail') return r.fulfill({ status: 502, json: { error: '코치가 답하지 못했습니다' } })
+  r.fulfill({ json: answer(q) }) })
+function answer(q) { const d = q.data
+  return q.kind === 'ask' ? { cause: '원인입니다', next: '[돌출]을 누르세요', button: 'extrude' } : q.kind === 'place' ? { good: '잘했습니다', why: '까닭입니다', goal: '목표입니다' }
+    : { summary: '총평입니다', mine: [...d.학생이_만든_순서.map((x, i) => ({ id: x.id, ok: i === 0, say: '한마디' })), { id: '없는작업', ok: false, say: '유령' }], marks: { order: 12, fix: 99, care: 8 }, moments: [{ no: 0, say: '첫 순간' }, { no: 9999, say: '유령 순간' }], tip: '하나만 만들고 복사하세요', kept: 'none', weak: '반복', next: d.다음_과제_후보.at(-1)?.id ?? '없는과제', nextWhy: '복사를 연습하기 좋습니다' } }
 const boot = async () => { await p.goto('http://localhost:5180'); await T('sketch').waitFor({ timeout: 30000 }) }
 /** 지금 퀘스트의 작업을 주어진 모형으로 바꿔 끼웁니다 (손으로 그리는 시험은 check-ui가 합니다) */
 const put = async (doc) => { const id = (await st()).run.task; await p.evaluate(([i, d]) => localStorage.setItem('dd.doc.q.' + i, JSON.stringify(d)), [id, doc]); await p.reload(); await T('submit').waitFor({ timeout: 30000 }); await p.waitForTimeout(150); await p.locator('.busy').waitFor({ state: 'detached' }) }
@@ -49,7 +50,8 @@ if (s.run.task === 'ring' || task(s.run.task)) { await put(fast(s.run.task)); aw
 // 질문하면 빨라도 한 번 더
 await learn('ring', 5); await put(fast('ring').slice(0, 2)); await p.getByLabel('AI 코치에게 질문').fill('구멍을 6개 뚫어야 하는데 하나씩 다 그려야 하나요?'); await btn('질문하기').click(); await p.locator('.chat .ai:not(.thinking)').waitFor({ timeout: 90000 }); await p.waitForTimeout(200); await shot('c08-ask')
 if (real) console.log('    AI:', await p.locator('.chat').innerText()); else { ok('눌러야 할 단추가 반짝임', (await T('extrude').getAttribute('class')).includes('glow')); const sent = JSON.stringify(asked.at(-1)); ok('질문에 정답을 보내지 않음', !sent.includes('빠른_방법') && !sent.includes('answer')) }
-await put(fast('ring')); await grade(); await p.locator('.review').waitFor(); s = await st(); ok('질문했으면 빨라도 레벨 그대로', s.lv === 5 && s.run.asked === 1 && s.run.passed)
+await put(fast('ring')); await grade(); await p.locator('.review').waitFor(); await p.locator('.review small', { hasText: /^AI 코치$/ }).waitFor({ timeout: 90000 }); s = await st(); const won = Number(await p.locator('.marks .ring b').innerText()); ok('질문했어도 85점부터 다음 레벨', s.lv === (won >= 85 ? 6 : 5) && s.run.asked === 1 && s.run.passed && s.run.wait === '', `${won}점`); await shot('c08-asked-up')
+if (won >= 85) { await btn('비슷한 과제 한 번 더').click(); const q = await st(); ok('올라간 뒤에도 비슷한 과제를 고를 수 있음', q.lv === 6 && ['holes4', 'vent'].includes(q.run.task) && !q.run.passed, q.run.task); await put(fast(q.run.task)); await grade(); await p.locator('.review small', { hasText: /^AI 코치$/ }).waitFor({ timeout: 90000 }); ok('다시 한 과제로 레벨이 또 오르지 않음', (await st()).lv === 6) }
 await btn('닫고 더 보기').click(); await btn('코치 기록').click(); await shot('c09-notes'); ok('코치 기록이 쌓임', (await p.locator('.notes li').count()) > 2); await p.keyboard.press('Escape')
 // 다른 과제를 보러 갔다가 돌아오기
 await learn('ring', 5); await put(fast('ring').slice(0, 2)); await p.locator('.task').selectOption('block'); ok('과제 모음으로 나가면 퀘스트가 접힘', !(await T('quest').count())); await T('coach-go').click(); await T('quest').waitFor(); ok('돌아오면 하던 작업 그대로', (await p.evaluate(() => JSON.parse(localStorage.getItem('dd.doc.q.ring')).length)) === 2 && (await p.locator('.tree li').count()) > 0)
@@ -63,9 +65,14 @@ await put(fast('nut')); ok('새로 고쳐도 기록이 이어짐', (await p.eval
 if (real) console.log('    점수:', (await T('marks').innerText()).replace(/\n+/g, ' '), '\n    순간:', await p.locator('.moments').innerText().catch(() => '없음')); else { ok('점수 = 빠르기 60 + 과정 12+15+8', (await T('marks').innerText()).replace(/\s/g, '').includes('95/100')); ok('기록에 없는 순간은 버림', (await p.locator('.moments li').count()) === 1); ok('과정 기록이 AI에게 감', asked.at(-1).data.과정_기록.some((l) => l.text.includes('되돌림')) && asked.at(-1).data.과정_요약.채점_실패 === 1) }
 ok('되돌린 작업을 뺀 순서만 남음', (await T('orders').innerText()).includes('밀기') && !(await T('orders').innerText()).includes('회전')); await shot('c11-orders'); await p.locator('.whole summary').click(); await p.waitForTimeout(300); await shot('c11-journal'); await btn('닫고 더 보기').click(); await btn('코치 기록').click(); await p.locator('.try summary').first().click(); ok('끝낸 과제가 점수와 함께 남음', (await p.locator('.try').first().innerText()).includes('육각 너트')); await shot('c12-tries'); await p.keyboard.press('Escape')
 if (!real) {
-  mode = 'fail'; await learn('holes4', 5); await put(slow); await grade(); await p.locator('.review small', { hasText: '답하지 못함' }).waitFor(); ok('AI가 실패해도 카드와 다음 과제', await T('next-quest').isEnabled())
+  // 점수를 기다리는 동안: 다음 과제를 못 고르고, 창을 닫거나 새로 고쳐도 레벨이 정해짐
+  hold = new Promise((q) => { free = q }); await learn('ring', 5); await put(fast('ring')); await grade(); await p.locator('.lvl', { hasText: '점수 매기는 중' }).waitFor(); ok('기다리는 동안은 레벨과 다음 과제를 정하지 않음', (await st()).lv === 5 && !(await T('next-quest').count())); await shot('c13-wait')
+  await btn('닫고 더 보기').click(); ok('창을 닫아도 점수를 기다림', await btn('점수 매기는 중').isDisabled()); free(); await btn('다음 과제로').waitFor(); ok('창을 닫은 채로도 레벨이 오름', (await st()).lv === 6)
+  hold = new Promise((q) => { free = q }); await learn('ring', 5); await put(fast('ring')); await grade(); await p.locator('.lvl', { hasText: '점수 매기는 중' }).waitFor(); await p.reload(); await T('quest').waitFor({ timeout: 30000 }); s = await st(); ok('기다리다 새로 고치면 빠르기로 정함', s.lv === 6 && s.run.wait === ''); free(); hold = null
+  mode = 'fail'; await learn('ring', 5); await put(fast('ring')); await grade(); await p.locator('.review small', { hasText: '답하지 못함' }).waitFor(); ok('AI가 실패하면 빠르기로 레벨을 정함', (await st()).lv === 6)
+  await learn('holes4', 5); await put(slow); await grade(); await p.locator('.review small', { hasText: '답하지 못함' }).waitFor(); ok('AI가 실패해도 카드와 다음 과제', await T('next-quest').isEnabled())
   mode = 'off'; await learn('holes4', 5); ok('코치가 꺼졌으면 알려 줌', (await T('quest').innerText()).includes('꺼져')); await put(slow); await grade(); await p.locator('.review small', { hasText: '꺼짐' }).waitFor(); ok('꺼져 있어도 돌아보기가 됨', (await p.getByRole('list', { name: '더 빠른 순서' }).locator('li').count()) === 5); mode = 'on'
-  if (task('housing')) { await learn(task('housing').id, 15); await put(fast('housing')); await grade(); await p.locator('.review').waitFor(); await p.waitForTimeout(300); ok('레벨 15를 넘으면 졸업', (await p.locator('.review').innerText()).includes('졸업') && (await st()).graduated); await shot('c10-graduate') }
+  if (task('housing')) { await learn(task('housing').id, 15); await put(fast('housing')); await grade(); await p.locator('.review').waitFor(); await p.locator('.review small', { hasText: /^AI 코치$/ }).waitFor(); await p.waitForTimeout(300); ok('레벨 15를 넘으면 졸업', (await p.locator('.review').innerText()).includes('졸업') && (await st()).graduated); await shot('c10-graduate') }
   await reset({ seen: 1, lv: 99, test: '깨짐', run: { task: '없음' }, notes: { a: 1 } }); ok('깨진 코치 기록으로도 열림', await T('coach-go').isVisible())
 }
 ok('화면 오류 없음', !errs.length, errs.slice(0, 3).join(' | '))

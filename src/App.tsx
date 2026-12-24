@@ -21,9 +21,9 @@ import { measure3, type Pick3 } from './measure.ts'
 import { CON, info } from './sketch/edit.ts'
 import { empty, look, remove, type Geo, type GeoType } from './sketch/geo.ts'
 import { regions } from './sketch/regions.ts'
-import { ask, bare, FRESH, label, ping, placing, plain, plainPlace, review, revive, story, bestOf, type Note, type Placing, type Review, type Run, type Stage, type State } from './coach.ts'
-import { candidates, cost, isFast, LEVELS, levelOf, margin, place, type Placed } from './level.ts'
-import { begin, diff, reviveJournal, sections, speed, tally, tidy, write, type Section, type Item, type Journal, type Try } from './journal.ts'
+import { ask, bare, FRESH, label, late, noted, ping, placing, plain, plainPlace, review, revive, settle, story, bestOf, type Note, type Placing, type Review, type Run, type Stage, type State } from './coach.ts'
+import { candidates, cost, isFast, LEVELS, levelOf, margin, PASS, place, type Placed } from './level.ts'
+import { begin, diff, passes, reviveJournal, sections, speed, tally, tidy, write, type Section, type Item, type Journal, type Try } from './journal.ts'
 import { Intro, LevelIntro, Notes, Quest, ReviewSheet } from './Coach.tsx'
 
 const uid = () => Math.random().toString(36).slice(2, 8)
@@ -46,7 +46,7 @@ const openDoc = (id: string, key = id): Doc => { const d = load<Doc | null>(`dd.
 /** 코치가 내준 과제는 늘 빈 화면에서 시작합니다. 그냥 연습하던 작업과 섞이지 않게 따로 저장합니다. */
 const keyOf = (run: Run | null, id: string) => (run?.on && run.task === id ? `q.${id}` : id)
 type Over = null | { k: 'intro' } | { k: 'notes' } | { k: 'level'; lv: number; task: string; busy?: boolean; place?: Placing | null }
-  | { k: 'review'; lv: number; task: string; doc: Doc; asked: number; up: boolean; pool: string[]; r: Review; busy: boolean; journal: Journal; secs: Section[] | null }
+  | { k: 'review'; lv: number; /** 다음에 할 레벨 */ to: number; /** 처음 올라가는 레벨인지 */ rise: boolean; task: string; doc: Doc; asked: number; /** 점수를 기다리는 동안은 null */ up: boolean | null; pool: string[]; /** 같은 레벨의 비슷한 과제 */ alike: string; r: Review; busy: boolean; journal: Journal; secs: Section[] | null }
 type Log = { t: string; task: string; action: string; detail?: unknown }
 type Graded = { from: 'app' | 'step'; result: GradeResult } | null
 type Cut = { plane: PlaneName; at: number; flip: boolean }
@@ -68,7 +68,7 @@ export function App() {
   const [taskId, setTaskId] = useState(() => load('dd.task', 'block'))
   const task = TASKS.find((t) => t.id === taskId) ?? null
   const asm = ASM.find((t) => t.id === taskId) ?? null
-  const [coach, setCoach] = useState<State>(() => revive(load('dd.coach', FRESH)))
+  const [coach, setCoach] = useState<State>(() => late(revive(load('dd.coach', FRESH)), list<Try>('dd.tries', (q) => typeof q.t === 'string' && typeof q.task === 'string')))
   const [guide, setGuide] = useState(() => load('dd.guide', true))
   const quest = coach.run?.on && coach.run.task === taskId ? coach.run : null, docKey = keyOf(coach.run, taskId)
   const [hist, setHist] = useState<{ past: Doc[]; doc: Doc; next: Doc[] }>(() => ({ past: [], doc: openDoc(taskId, docKey), next: [] }))
@@ -336,7 +336,6 @@ export function App() {
   const switchTask = (id: string) => { setCoach((c) => (c.run ? { ...c, run: { ...c.run, on: false } } : c)); open(id, openDoc(id)) }
 
   // ---------- 코치와 퀘스트 ----------
-  const noted = (c: State, ...n: [Stage, Note['by'], string][]): State => ({ ...c, notes: [...c.notes, ...n.map(([stage, by, text]) => ({ t: new Date().toISOString(), stage, by, text }))].slice(-200) })
   const nameOf = (id: string) => label(TASKS.find((t) => t.id === id)!)
   const startQuest = (id: string, kind: Run['kind'], o: { guide?: boolean } = {}) => {
     const run: Run = { task: id, kind, asked: o.guide ? 1 : 0, guide: !!o.guide, fails: 0, chat: [], on: true }
@@ -373,15 +372,21 @@ export function App() {
     keep()
     record('quest.pass', { mine, best, asked, kind: quest.kind })
     if (quest.kind === 'test') { setCoach((c) => noted({ ...c, run: { ...quest, passed: true }, test: [...c.test, { lv: l.lv, how: fast && !asked ? 'fast' : 'slow' }] }, ['점검', '코드', sum])); return }
-    const up = fast && !asked, tried = [...new Set([...coach.tried, t.id])], lv = up ? Math.min(15, l.lv + 1) : l.lv, pool = up && l.lv === 15 ? [] : candidates(lv, up ? [] : tried, t.id)
-    const input = { task: t, lv: l.lv, doc: d, asked, up, tip: coach.tip, pool, journal: j, secs: [] as Section[] }, base = plain(input), my = ++turn.current
-    setCoach((c) => noted({ ...c, lv, tried: up ? [] : tried, tip: base.tip, graduated: c.graduated || (up && l.lv === 15), run: { ...quest, passed: true } }, ['점검', '코드', sum], ['계획', '코드', up ? (l.lv === 15 ? '졸업' : `레벨업: 레벨 ${lv} 시작`) : '비슷한 과제를 한 번 더']))
-    setOver({ k: 'review', lv: l.lv, task: t.id, doc: d, asked, up, pool, r: base, busy: !!coachOn, journal: j, secs: null })
+    const tried = [...new Set([...coach.tried, t.id])], to = Math.min(15, Math.max(coach.lv, l.lv + 1)), rise = l.lv === coach.lv, poolOf = (up: boolean) => (!up ? candidates(l.lv, tried, t.id) : l.lv === 15 ? [] : candidates(to, rise ? [] : tried))
+    // 레벨은 점수로 정합니다. AI가 과정 점수를 매겨야 알 수 있으면 기다리고(null), 만점을 받아도 모자라면 바로 정합니다.
+    const early = coachOn && sp + 40 >= PASS ? null : passes(sp), pool = poolOf(early ?? sp + 36 >= PASS), decide = (up: boolean) => setCoach((c) => settle(c, at, l.lv, up))
+    const input = { task: t, lv: l.lv, doc: d, asked, tip: coach.tip, pool, journal: j, secs: [] as Section[] }, base = plain(input), my = ++turn.current
+    setCoach((c) => noted({ ...c, tried, tip: base.tip, run: { ...quest, passed: true, wait: at } }, ['점검', '코드', sum])); if (early !== null) decide(early)
+    setOver({ k: 'review', lv: l.lv, to, rise, task: t.id, doc: d, asked, up: early, pool: early === null ? [] : pool, alike: poolOf(false)[0], r: base, busy: !!coachOn, journal: j, secs: null })
     // 두 방법의 중간 모형을 단계마다 만들어 견줍니다. 계산이 안 되면 빈 목록이고, 화면과 AI에게 그렇게 알립니다.
     const right = bestOf(t), cmp = Promise.all([cad.stages(active(normalize(d))), cad.stages(right)]).catch(() => null).then((v) => { const secs = v ? sections(steps, tidy(begin(t.id), right), ...v) : []; if (my === turn.current) setOver((o) => (o?.k === 'review' ? { ...o, secs } : o)); return secs })
     if (!coachOn) return
-    cmp.then((secs) => review({ ...input, secs })).then((r) => { keep(r.marks, r.moments.flatMap((m) => (j.items[m.no] ? [{ ...j.items[m.no], say: m.say }] : []))); setCoach((c) => noted({ ...c, tip: r.tip }, ...(r.weak ? [['점검', 'AI', `약한 점: ${r.weak}`] as [Stage, 'AI', string]] : []), ...(r.tip ? [['개선', 'AI', r.tip] as [Stage, 'AI', string]] : []), ...(r.nextWhy ? [['계획', 'AI', `추천: ${nameOf(r.next)}. ${r.nextWhy}`] as [Stage, 'AI', string]] : []))); return r }, () => base)
-      .then((r) => { if (my === turn.current) setOver((o) => (o?.k === 'review' ? { ...o, r, busy: false } : o)) })
+    cmp.then((secs) => review({ ...input, secs })).catch(() => base).then((got) => {
+      const up = early ?? passes(sp, got.marks), pool = poolOf(up), r = pool.includes(got.next) ? got : { ...got, next: pool[0] ?? '', nextWhy: '' }
+      if (r.by === 'AI') { keep(r.marks, r.moments.flatMap((m) => (j.items[m.no] ? [{ ...j.items[m.no], say: m.say }] : []))); setCoach((c) => noted({ ...c, tip: r.tip }, ...(r.weak ? [['점검', 'AI', `약한 점: ${r.weak}`] as [Stage, 'AI', string]] : []), ...(r.tip ? [['개선', 'AI', r.tip] as [Stage, 'AI', string]] : []), ...(r.nextWhy ? [['계획', 'AI', `추천: ${nameOf(r.next)}. ${r.nextWhy}`] as [Stage, 'AI', string]] : []))) }
+      if (early === null) decide(up)
+      if (my === turn.current) setOver((o) => (o?.k === 'review' ? { ...o, r, up, pool, busy: false } : o))
+    })
   }
   const nextQuest = (id: string, up: boolean) => { if (up) setOver({ k: 'level', lv: coach.lv, task: id }); else startQuest(id, 'learn') }
   const goOn = () => { if (coach.run?.kind === 'test' && !coach.lv) return advance(coach.test); if (!coach.lv) return setOver({ k: 'intro' }); const id = candidates(coach.lv, coach.tried, coach.run?.task)[0]; nextQuest(id, !coach.tried.length || coach.run?.kind === 'test') }
@@ -566,7 +571,7 @@ export function App() {
 
   const cover = over?.k === 'intro' ? <Intro onStart={() => { setCoach((c) => ({ ...c, seen: true, lv: 1, tried: [], tip: '', goal: LEVELS[0].trick })); setOver({ k: 'level', lv: 1, task: LEVELS[0].ids[0] }) }} onTest={startTest} onPick={(lv) => startAt(lv)} onClose={() => { setCoach((c) => ({ ...c, seen: true })); setOver(null) }} />
     : over?.k === 'level' ? <LevelIntro lv={over.lv} place={over.place} busy={over.busy} goal={over.place ? over.place.goal : ''} task={over.task} onClose={() => setOver(null)} onGo={() => startQuest(over.task, 'learn', { guide: over.lv === 1 && !coach.notes.some((n) => n.stage === '점검') })} />
-    : over?.k === 'review' ? <ReviewSheet key={over.task} {...over} off={!coachOn} onStay={() => setOver(null)} onNext={(id) => nextQuest(id, over.up)} />
+    : over?.k === 'review' ? <ReviewSheet key={over.task} {...over} off={!coachOn} onStay={() => setOver(null)} onNext={nextQuest} />
     : over?.k === 'notes' ? <Notes notes={coach.notes} goal={coach.goal} tries={list<Try>('dd.tries', (q) => !!q.tally && Array.isArray(q.steps) && Array.isArray(q.moments) && TASKS.some((t) => t.id === q.task))} onClose={() => setOver(null)} /> : null
 
   if (ready !== true) return <>{cover}<div className="boot">{ready === false ? <><b>CAD 엔진을 불러오는 중입니다</b><span>처음 한 번은 몇 초 걸립니다.</span></>
